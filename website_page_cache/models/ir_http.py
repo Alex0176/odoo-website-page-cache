@@ -5,6 +5,8 @@ import random
 import re
 import time
 
+from werkzeug.exceptions import HTTPException
+
 from odoo import models
 from odoo.http import Response, request
 from odoo.tools import sql
@@ -212,6 +214,10 @@ class IrHttp(models.AbstractModel):
             if website._is_canonical_url():
                 return "canonical"
             return "other:%d" % bool(website._is_indexable_url(httprequest.url_root))
+        except HTTPException as exc:
+            # e.g. web_rbl blocks a scanner probe (403) while the canonical URL is matched: not a fault
+            _logger.debug("page cache: canonical check answered %s, key uses the host", exc.code)
+            return httprequest.host
         except Exception:
             _logger.exception("page cache: canonical check failed, key uses the host")
             return httprequest.host
