@@ -219,6 +219,13 @@ class TestPageCache(TransactionCase):
         ):
             self.assertEqual(IrHttp._page_cache_host_key(website, True), "x.example.net")
 
+        # a scanner path with dot segments ("/../.env") makes the core's urljoin raise ValueError: a probe, not an error
+        website._is_canonical_url.side_effect = ValueError("Dot segments are not allowed")
+        with patch("odoo.addons.website_page_cache.models.ir_http.request", req), self.assertNoLogs(
+            "odoo.addons.website_page_cache.models.ir_http", "ERROR"
+        ):
+            self.assertEqual(IrHttp._page_cache_host_key(website, True), "x.example.net")
+
 
 @tagged("post_install", "-at_install")
 class TestBuilderPages(HttpCase):

@@ -218,6 +218,11 @@ class IrHttp(models.AbstractModel):
             # e.g. web_rbl blocks a scanner probe (403) while the canonical URL is matched: not a fault
             _logger.debug("page cache: canonical check answered %s, key uses the host", exc.code)
             return httprequest.host
+        except ValueError as exc:
+            # e.g. a scanner path with dot segments ("/../.env"): urljoin refuses it in the core, the request
+            # ends as 404/500 there anyway; for the cache key it is a probe, not a fault
+            _logger.debug("page cache: canonical check refused the URL (%s), key uses the host", exc)
+            return httprequest.host
         except Exception:
             _logger.exception("page cache: canonical check failed, key uses the host")
             return httprequest.host

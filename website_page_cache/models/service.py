@@ -199,16 +199,29 @@ class PageCacheService(models.AbstractModel):
         _age, website, base = oldest
         parsed = urlparse(base)
         started = time.monotonic()
-        try:
-            response = requests.get(
-                "http://127.0.0.1:%s/sitemap.xml" % config["http_port"],
-                headers={"Host": parsed.netloc, "X-Forwarded-Host": parsed.netloc,
-                         "X-Forwarded-Proto": parsed.scheme, REFRESH_HEADER: secret},
-                timeout=600)
-            _logger.info("page cache: sitemap of website %s renewed (HTTP %s, %.0f s)",
-                         website.id, response.status_code, time.monotonic() - started)
-        except requests.RequestException:
-            _logger.exception("page cache: sitemap of website %s could not be renewed", website.id)
+        response = None
+        for attempt in (1, 2, 3):
+            try:
+                response = requests.get(
+                    "http://127.0.0.1:%s/sitemap.xml" % config["http_port"],
+                    headers={"Host": parsed.netloc, "X-Forwarded-Host": parsed.netloc,
+                             "X-Forwarded-Proto": parsed.scheme, REFRESH_HEADER: secret},
+                    timeout=600)
+                break
+            except requests.ConnectionError as exc:
+                # the loopback socket sometimes closes before any answer (about one run in five); the
+                # request is a plain GET, so a short pause and another try cost nothing
+                if attempt == 3:
+                    _logger.exception("page cache: sitemap of website %s could not be renewed", website.id)
+                    return
+                _logger.warning("page cache: sitemap of website %s: connection failed (%s), try %s of 3",
+                                website.id, exc.__class__.__name__, attempt + 1)
+                time.sleep(5 * attempt)
+            except requests.RequestException:
+                _logger.exception("page cache: sitemap of website %s could not be renewed", website.id)
+                return
+        _logger.info("page cache: sitemap of website %s renewed (HTTP %s, %.0f s)",
+                     website.id, response.status_code, time.monotonic() - started)
 
     @api.model
     def _clear(self):
