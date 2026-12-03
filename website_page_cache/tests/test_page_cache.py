@@ -210,6 +210,15 @@ class TestPageCache(TransactionCase):
         self.assertEqual(key(False, False, "a.example.net", normalize=False), "a.example.net")
         self.assertEqual(settings.DEFAULTS["normalize_host"], "1")
 
+        # website without a domain (first setup): raw host, no error in the log
+        website = Mock(domain=False)
+        req = Mock(httprequest=Mock(host="x.example.net"))
+        with patch("odoo.addons.website_page_cache.models.ir_http.request", req), self.assertNoLogs(
+            "odoo.addons.website_page_cache.models.ir_http", "ERROR"
+        ):
+            self.assertEqual(IrHttp._page_cache_host_key(website, True), "x.example.net")
+        website._is_canonical_url.assert_not_called()
+
         # a failing canonical check falls back to the raw host instead of sharing anything
         website = Mock()
         website._is_canonical_url.side_effect = RuntimeError

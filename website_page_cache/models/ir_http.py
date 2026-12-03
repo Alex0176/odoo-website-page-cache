@@ -208,7 +208,8 @@ class IrHttp(models.AbstractModel):
         foreign host (crawlers, unknown hosts), which keep their noindex page.
         """
         httprequest = request.httprequest
-        if not normalize:
+        if not normalize or not website.domain:
+            # no domain set (first setup): nothing to compare the host with, Odoo's check would fail on it
             return httprequest.host
         try:
             if website._is_canonical_url():
