@@ -68,7 +68,10 @@ SPECS = {
     "blog_post_blog_tag_rel": [row("blog.post", "r.blog_post_id"), struct("blog.post")],
     "res_partner": [row("res.partner", "r.id")],
     "ir_attachment": [
-        row("*", "0", where="r.url LIKE '/web/assets/%'"),
+        # frontend bundles only: a backend bundle (web.assets_web*, web.assets_backend*) is never in a public page,
+        # but a restored backend tab rebuilds it and would empty the whole page cache
+        row("*", "0", where="r.url LIKE '/web/assets/%' AND r.url NOT LIKE '%/web.assets\\_web%' "
+                            "AND r.url NOT LIKE '%/web.assets\\_backend%'"),
         row("ir.attachment", "r.id", where="r.res_model IS NULL OR r.res_model = 'ir.ui.view'"),
         row("r.res_model", "r.res_id", where="r.res_id > 0 AND r.res_model IN (%s)" % ", ".join(
             "'%s'" % m for m in IMAGE_MODELS)),

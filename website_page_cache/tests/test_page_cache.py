@@ -69,6 +69,22 @@ class TestPageCache(TransactionCase):
         rows = set(cr.fetchall())
         self.assertIn(("product.template", template.id), rows)
 
+    def test_backend_bundle_does_not_empty_the_cache(self):
+        cr = self.env.cr
+        triggers.ensure_triggers(cr)
+        cr.execute(f"SELECT coalesce(max(id), 0) FROM {triggers.LOG_TABLE}")
+        last = cr.fetchone()[0]
+        Att = self.env["ir.attachment"]
+        Att.create({"name": "web.assets_web.min.css", "url": "/web/assets/abc1/web.assets_web.min.css", "type": "binary", "raw": b"x"})
+        Att.create({"name": "web.assets_backend.min.js", "url": "/web/assets/abc2/web.assets_backend.min.js", "type": "binary", "raw": b"x"})
+        Att.flush_model()
+        cr.execute(f"SELECT count(*) FROM {triggers.LOG_TABLE} WHERE id > %s AND model = '*'", [last])
+        self.assertEqual(cr.fetchone()[0], 0)
+        Att.create({"name": "web.assets_frontend.min.css", "url": "/web/assets/1/abc3/web.assets_frontend.min.css", "type": "binary", "raw": b"x"})
+        Att.flush_model()
+        cr.execute(f"SELECT count(*) FROM {triggers.LOG_TABLE} WHERE id > %s AND model = '*'", [last])
+        self.assertGreater(cr.fetchone()[0], 0)
+
     def test_visits_only_update_is_ignored(self):
         cr = self.env.cr
         triggers.ensure_triggers(cr)
