@@ -52,7 +52,7 @@ def count_pages(env):
         multi = [False, website.id]
         products = _count(env, "product.template", [
             ("is_published", "=", True), ("sale_ok", "=", True), ("website_id", "in", multi)]
-        ) if "is_published" in env["product.template"]._fields else 0
+        ) if "product.template" in env and "is_published" in env["product.template"]._fields else 0
         categories = _count(env, "product.public.category", [("website_id", "in", multi)])
         posts = _count(env, "blog.post", [("is_published", "=", True), ("website_id", "in", multi)])
         blogs = _count(env, "blog.blog", [("website_id", "in", multi)])

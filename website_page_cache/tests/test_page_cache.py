@@ -62,6 +62,8 @@ class TestPageCache(TransactionCase):
         self.assertFalse(triggers.missing_tables(cr))
         cr.execute(f"SELECT coalesce(max(id), 0) FROM {triggers.LOG_TABLE}")
         last = cr.fetchone()[0]
+        if "product.template" not in self.env:
+            self.skipTest("website_sale is not installed")  # the module only depends on website
         template = self.env["product.template"].create({"name": "page cache probe"})
         template.name = "page cache probe 2"
         template.flush_recordset()
@@ -90,6 +92,8 @@ class TestPageCache(TransactionCase):
     def test_visits_only_update_is_ignored(self):
         cr = self.env.cr
         triggers.ensure_triggers(cr)
+        if "blog.blog" not in self.env:
+            self.skipTest("website_blog is not installed")  # the module only depends on website
         blog = self.env["blog.blog"].create({"name": "page cache blog"})
         post = self.env["blog.post"].create({"name": "page cache post", "blog_id": blog.id})
         cr.execute(f"SELECT coalesce(max(id), 0) FROM {triggers.LOG_TABLE}")

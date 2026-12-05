@@ -160,6 +160,12 @@ def _columns(cr, table):
     return {r[0] for r in cr.fetchall()}
 
 
+def _tables_used(item):
+    """Other tables a rule reads in a sub-select."""
+    text = "%s %s" % (item.get("expr") or "", item.get("where") or "")
+    return set(re.findall(r"\bFROM\s+([a-z_][a-z0-9_]*)", text))
+
+
 def _installed_triggers(cr):
     cr.execute(
         "SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid "
@@ -196,6 +202,11 @@ def ensure_triggers(cr, force=False):
     created = []
     for table, items in SPECS.items():
         if table not in have or table in done:
+            continue
+        # a rule that reads another table (product_product) is left out where that table does not exist:
+        # without website_sale the whole ir_attachment trigger was refused and assets never emptied the cache
+        items = [i for i in items if _tables_used(i) <= have]
+        if not items:
             continue
         if not _columns_used(items) <= _columns(cr, table):
             _logger.warning("page cache: table %s lacks columns the journal needs, skipped", table)

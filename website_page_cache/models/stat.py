@@ -46,7 +46,11 @@ class PageCacheStat(models.Model):
         if cr.fetchone()[0]:
             for name, sql_type in SAVING_COLUMNS.items():
                 cr.execute(f"ALTER TABLE {self._table} ADD COLUMN IF NOT EXISTS {name} {sql_type} NOT NULL DEFAULT 0")
-        return super()._auto_init()
+        res = super()._auto_init()
+        # a fresh table gets the same database default as a migrated one, so rows written by SQL stay valid
+        for name in SAVING_COLUMNS:
+            cr.execute(f"ALTER TABLE {self._table} ALTER COLUMN {name} SET DEFAULT 0")
+        return res
 
     _date_website_pid = models.Constraint(
         "UNIQUE (date, website_id, pid)", "One statistics row per day, website and process.")
