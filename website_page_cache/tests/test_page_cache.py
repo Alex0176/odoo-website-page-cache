@@ -77,6 +77,8 @@ class TestPageCache(TransactionCase):
         Att = self.env["ir.attachment"]
         Att.create({"name": "web.assets_web.min.css", "url": "/web/assets/abc1/web.assets_web.min.css", "type": "binary", "raw": b"x"})
         Att.create({"name": "web.assets_backend.min.js", "url": "/web/assets/abc2/web.assets_backend.min.js", "type": "binary", "raw": b"x"})
+        Att.create({"name": "html_editor.assets_image_cropper.js", "url": "/web/assets/1/abc4/html_editor.assets_image_cropper.js", "type": "binary", "raw": b"x"})
+        Att.create({"name": "website.website_builder_assets.min.js", "url": "/web/assets/1/abc5/website.website_builder_assets.min.js", "type": "binary", "raw": b"x"})
         Att.flush_model()
         cr.execute(f"SELECT count(*) FROM {triggers.LOG_TABLE} WHERE id > %s AND model = '*'", [last])
         self.assertEqual(cr.fetchone()[0], 0)
