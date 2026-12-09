@@ -5,11 +5,12 @@ import random
 import re
 import time
 
+import psycopg2.errors
 from werkzeug.exceptions import HTTPException
 
 from odoo import models
 from odoo.http import Response, request
-from odoo.tools import sql
+from odoo.tools import mute_logger, sql
 
 from .. import changes, compress, minify, settings, stats, store
 
@@ -306,9 +307,14 @@ class IrHttp(models.AbstractModel):
         # In a savepoint: a failing UPDATE (e.g. a concurrent change of the same row under
         # REPEATABLE READ) must only lose this visit, not abort the visitor's transaction,
         # which would turn the whole request into a 500.
+        # A burst of crawlers on one post makes this collide routinely (SerializationFailure);
+        # odoo.sql_db would log each one as ERROR before we can catch it, so it is muted here.
         try:
-            with request.env.cr.savepoint():
+            with mute_logger("odoo.sql_db"), request.env.cr.savepoint():
                 counted = sql.increment_fields_skiplock(post, "visits")
+        except psycopg2.errors.SerializationFailure:
+            _logger.info("page cache: blog visit of post %s not counted (concurrent update)", post_id)
+            return
         except Exception:
             _logger.warning("page cache: blog visit of post %s not counted", post_id, exc_info=True)
             return
