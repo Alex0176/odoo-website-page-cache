@@ -154,6 +154,7 @@ class TestStaticAnswers(HttpCase):
 @tagged("post_install", "-at_install")
 class TestStaticInPages(HttpCase):
     def _home(self, **override):
+        self.env["website"].search([]).write({"cookies_bar": True})  # adds /website/static/.../cookie_watcher.js
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
         dbname = self.env.cr.dbname
@@ -174,6 +175,8 @@ class TestStaticInPages(HttpCase):
 
     def test_switch_in_settings(self):
         body = self._home(static_versions="0")
+        self.assertIn(b"cookie_watcher.js", body)  # a static reference is on the page, and it stays plain
+        self.assertNotIn(b"cookie_watcher.js?v=", body)
         self.assertNotRegex(body, rb"/static/[^\"' ]+\?v=[0-9a-f]{8}[\"' )]")
 
     def test_stylesheet_bundle_gets_versions_and_follows_replaced_fonts(self):
