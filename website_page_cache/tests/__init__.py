@@ -3,3 +3,4 @@
 from . import test_page_cache
 from . import test_minify
 from . import test_mirror
+from . import test_statics

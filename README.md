@@ -167,6 +167,28 @@ what Odoo would have sent without the module.
 once per visitor and language. For clients that accept gzip it is compressed per request (parameter `compress`); it is not stored,
 because its URL often has no hash and a stored copy could outlive a changed translation. Sent size: roughly a fifth.
 
+## Static files of modules (since 19.0.1.6.0)
+
+Odoo answers `/<module>/static/...` (theme images, videos, fonts, small scripts) with a cache time of 7 days and
+without compression. The module changes three things; a changed file is never held back from visitors for long:
+
+* **Version in the URL.** Cached pages and cached stylesheet bundles get `?v=<modification time of the file, hex>`
+  on every reference to a static file (images, video, fonts, CSS, JS, PDF, ...). A request whose `v` equals the
+  file's *current* modification time gets `Cache-Control: public, max-age=31536000, immutable`; a request with an
+  outdated `v` gets Odoo's normal 7 days. Replace a file and the next page written points to a new URL. A page
+  that is still cached keeps the old URL until it is stale (journal, at most the page TTL); a stylesheet bundle
+  is written again as soon as one of its files changes. Parameter `website_page_cache.static_versions` (default `1`).
+* **Fonts without version** (WOFF, WOFF2, TTF, OTF, EOT, e.g. referenced by a stylesheet that is not rewritten)
+  get 30 days instead of 7. Environment variable `PAGE_CACHE_FONT_DAYS` (`0` = leave Odoo's value).
+* **gzip** for text, SVG and the old font formats (a 240 KB TTF shrinks to about 110 KB), made once per file version
+  and kept in `<data_dir>/page_cache/static_gz` (30 days, 256 MB). Stylesheets without `.min` in their name are
+  also minified in that copy; JavaScript is never touched. Images, videos and WOFF/WOFF2 are already compressed
+  and stay as they are. `ETag` becomes weak (`W/"..."`) for the compressed answer; 304 answers work as before.
+
+Static files are served before a database is chosen, so the module is switched off for them with the environment
+variable `PAGE_CACHE_STATIC=0` of the Odoo process, not with a setting. The wrapper is installed once per process when
+the module is loaded: **restart Odoo after updating the module**.
+
 ## Install
 
 ```

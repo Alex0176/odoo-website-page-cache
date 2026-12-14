@@ -21,7 +21,7 @@ from odoo.addons.web.controllers.binary import ANY_UNIQUE, Binary
 from odoo.addons.http_routing.controllers.main import Routing
 from odoo.addons.website.controllers.binary import WebsiteBinary
 
-from .. import compress, settings, stats, store
+from .. import compress, settings, statics, stats, store
 
 _logger = logging.getLogger(__name__)
 
@@ -93,10 +93,22 @@ def _asset_store(key, response):
     raw = response.get_data()
     if len(raw) < compress.MIN_SIZE:
         return response
+    size_original = len(raw)
+    static_deps = None
+    if response.mimetype == "text/css" and statics.enabled() and settings.get(request.env.cr, request.db)["static"]:
+        # fonts and images inside the stylesheet get ?v=<modification time>, see statics.py
+        try:
+            css, static_deps = statics.version_css(raw.decode("utf-8"))
+            if static_deps:
+                raw = css.encode("utf-8")
+        except UnicodeDecodeError:
+            static_deps = None
     data = compress.gzip_bytes(raw)
     meta = {"content_type": response.headers.get("Content-Type"),
-            "cache_control": response.headers.get("Cache-Control"), "size_original": len(raw),
+            "cache_control": response.headers.get("Cache-Control"), "size_original": size_original,
             "website_id": _asset_website_id(request.httprequest.path)}
+    if static_deps:
+        meta["static_deps"] = static_deps
     if len(data) >= len(raw) or not store.asset_save(request.db, key, meta, data):
         return response
     return _asset_response(meta, data)
@@ -109,6 +121,8 @@ def serve_asset(unique, nocache, render):
         key = _asset_key(unique, nocache)
         if key:
             found = store.asset_load(request.db, key)
+            if found and not statics.deps_current(found[0].get("static_deps")):
+                found = None  # a font or image of the stylesheet was replaced: make the copy again
             if found:
                 _asset_count(*found)
                 return _asset_response(*found)

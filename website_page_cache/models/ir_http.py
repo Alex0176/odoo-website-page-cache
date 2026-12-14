@@ -12,7 +12,7 @@ from odoo import models
 from odoo.http import Response, request
 from odoo.tools import mute_logger, sql
 
-from .. import changes, compress, minify, settings, stats, store
+from .. import changes, compress, minify, settings, statics, stats, store
 
 _logger = logging.getLogger(__name__)
 
@@ -195,7 +195,7 @@ class IrHttp(models.AbstractModel):
         ]
         index = changes.refresh(cr, request.db, st["ttl"] + 3600)
         return {"key": key, "backend": st["backend"], "ttl": st["ttl"], "max_bytes": st["max_bytes"],
-                "index": index, "minify": st["minify"], "compress": st["compress"], "website_id": website.id, "builder_page": endpoint is None}
+                "index": index, "minify": st["minify"], "compress": st["compress"], "static": st["static"], "website_id": website.id, "builder_page": endpoint is None}
 
     @classmethod
     def _page_cache_host_key(cls, website, normalize):
@@ -377,6 +377,14 @@ class IrHttp(models.AbstractModel):
                     response.set_data(body)
             except Exception:
                 _logger.exception("page cache: minify failed, page %s stays as rendered", request.httprequest.path)
+        if ctx.get("static") and statics.enabled():
+            try:
+                versioned = statics.version_html(body)
+                if versioned is not body:
+                    body = versioned
+                    response.set_data(body)
+            except Exception:
+                _logger.exception("page cache: static versions failed, page %s stays as rendered", request.httprequest.path)
         body = CSRF_TOKEN.sub(CSRF_PLACEHOLDER, body)
         if CSRF_TOKEN.search(body):
             return response
