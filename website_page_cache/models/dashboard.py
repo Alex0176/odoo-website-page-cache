@@ -58,6 +58,11 @@ class PageCacheDashboard(models.TransientModel):
     offline_banner = fields.Boolean(
         string="Maintenance notice on offline pages",
         help="Show a thin bar at the top of offline pages saying that sign-in, cart and forms are back soon.")
+    offline_auto_warm = fields.Boolean(
+        string="Preload again when the cache was emptied",
+        help="An update of modules or a change of a view removes every page from the cache. With this "
+        "switch the pages of the sitemaps are visited again in the background as soon as that happens, "
+        "so the next maintenance finds a filled cache.")
     offline_info = fields.Char(string="Offline package", compute="_compute_offline_info")
 
     backend_in_use = fields.Char(compute="_compute_overview")
@@ -101,6 +106,7 @@ class PageCacheDashboard(models.TransientModel):
             "offline_max_mb": int(settings._number(params["offline_max_mb"], 1024)),
             "offline_page_status": "503" if params["offline_page_status"].strip() == "503" else "200",
             "offline_banner": params["offline_banner"].strip().lower() not in ("0", "false", "no", ""),
+            "offline_auto_warm": params["offline_auto_warm"].strip().lower() not in ("0", "false", "no", ""),
         })
         return {k: v for k, v in res.items() if k in fields_list or not fields_list}
 
@@ -121,6 +127,7 @@ class PageCacheDashboard(models.TransientModel):
             ("offline_max_mb", lambda: str(max(rec.offline_max_mb, 1))),
             ("offline_page_status", lambda: rec.offline_page_status or "200"),
             ("offline_banner", lambda: "1" if rec.offline_banner else "0"),
+            ("offline_auto_warm", lambda: "1" if rec.offline_auto_warm else "0"),
         ):
             if name in vals:
                 params.set_param(PARAM + name, value())

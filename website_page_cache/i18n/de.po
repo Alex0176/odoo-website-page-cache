@@ -831,3 +831,13 @@ msgstr "%(pages)s Seiten, %(assets)s Dateien (%(size)s), geschrieben vor %(age)s
 #: code:addons/website_page_cache/models/dashboard.py:0
 msgid "; preloading: %(left)s websites left"
 msgstr "; Vorladen: noch %(left)s Websites"
+
+#. module: website_page_cache
+#: model:ir.model.fields,field_description:website_page_cache.field_website_page_cache_dashboard__offline_auto_warm
+msgid "Preload again when the cache was emptied"
+msgstr "Erneut vorladen, wenn der Cache geleert wurde"
+
+#. module: website_page_cache
+#: model:ir.model.fields,help:website_page_cache.field_website_page_cache_dashboard__offline_auto_warm
+msgid "An update of modules or a change of a view removes every page from the cache. With this switch the pages of the sitemaps are visited again in the background as soon as that happens, so the next maintenance finds a filled cache."
+msgstr "Ein Modul-Update oder die Änderung einer Ansicht entfernt alle Seiten aus dem Cache. Mit diesem Schalter werden die Seiten der Sitemaps dann im Hintergrund erneut aufgerufen, damit die nächste Wartung einen gefüllten Cache vorfindet."

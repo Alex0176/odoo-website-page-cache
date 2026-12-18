@@ -283,3 +283,18 @@ class TestBuilderPages(HttpCase):
             with params(pages="0"):
                 settings.reset(dbname)
                 self.assertIsNone(self.url_open("/").headers.get("X-Page-Cache"))
+
+
+@tagged("post_install", "-at_install")
+class TestOfflineAutoWarm(TransactionCase):
+    def test_auto_warm_only_with_switch_and_after_a_drop(self):
+        service = self.env["website.page.cache.service"]
+        params = self.env["ir.config_parameter"].sudo()
+        params.set_param("website_page_cache.offline_warm_state", "{}")
+        self.assertFalse(service._offline_auto_warm_due(600, 50))      # switch is off by default
+        params.set_param("website_page_cache.offline_auto_warm", "1")
+        self.assertTrue(service._offline_auto_warm_due(600, 50))
+        self.assertFalse(service._offline_auto_warm_due(600, 400))     # no real drop
+        self.assertFalse(service._offline_auto_warm_due(10, 0))        # a small site: nothing to preload for
+        params.set_param("website_page_cache.offline_warm_state", '{"pending": [1]}')
+        self.assertFalse(service._offline_auto_warm_due(600, 50))      # already running

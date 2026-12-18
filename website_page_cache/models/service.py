@@ -359,6 +359,23 @@ class PageCacheService(models.AbstractModel):
         return len(ids)
 
     @api.model
+    def _offline_auto_warm_due(self, before, now):
+        """After an update of modules or a change of a view every page is rendered again, so the
+        cache is nearly empty exactly when the next maintenance may follow. With the switch
+        ``offline_auto_warm`` the sitemap pages are then queued again: when the number of pages
+        fell below half of what it was (and it was at least 20) and no preload is running."""
+        if self._params()["offline_auto_warm"].strip().lower() in ("0", "false", "no", ""):
+            return False
+        if before < 20 or now * 2 >= before:
+            return False
+        try:
+            state = json.loads(self.env["ir.config_parameter"].sudo().get_param(
+                settings.PREFIX + "offline_warm_state") or "{}")
+        except ValueError:
+            state = {}
+        return not state.get("pending")
+
+    @api.model
     def _cron_offline(self):
         if not self._offline_on():
             offline.clear(self.env.cr.dbname)
@@ -368,7 +385,12 @@ class PageCacheService(models.AbstractModel):
         # entries of pages that changed (unpublished, edited) are removed first: the offline server
         # cannot check the change journal, it serves what is in the store
         self._sweep()
-        self._offline_export()
+        before = offline.load_manifest(self.env.cr.dbname).get("page_count", 0)
+        result = self._offline_export()
+        if self._offline_auto_warm_due(before, result.get("pages", 0)):
+            _logger.info("page cache offline: cache went from %s to %s pages, preloading all websites",
+                         before, result.get("pages", 0))
+            self._offline_warm_request()
         _logger.info("page cache offline: warm-up %s", warm)
 
     @api.model

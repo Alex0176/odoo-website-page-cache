@@ -29,6 +29,7 @@ DEFAULTS = {
     "offline_page_status": "200",
     "offline_banner": "1",
     "offline_warm_max": "3000",
+    "offline_auto_warm": "0",
 }
 
 _lock = threading.Lock()

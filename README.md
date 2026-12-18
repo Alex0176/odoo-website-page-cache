@@ -228,6 +228,11 @@ seconds. Entries past the maximum age of the cache are not served, and the cron 
 changed pages before it writes the manifest; a page changed in the last ten minutes before the stop
 can still be served in its old version.
 
+An update of modules or a change of a view removes every page from the cache (they may all look
+different afterwards). The maintenance during which that happens is still served from the pages of
+before, but the cache is nearly empty afterwards. With `offline_auto_warm` (off by default) the
+sitemap pages are queued again as soon as the number of cached pages falls below half.
+
 It exits with code 3 when the package is missing, unreadable or older than `--max-age-hours`, so a
 systemd unit can fall back to a plain maintenance page. A typical setup is a second unit that is
 started when the Odoo unit stops (`ExecStopPost`) and stopped before Odoo starts (`ExecStartPre`).
@@ -250,7 +255,7 @@ and all cached pages.
 
 Parameters (`ir.config_parameter`, normally edited on the dashboard): `website_page_cache.enabled`,
 `.backend` (`auto`/`file`/`ram`), `.ttl_hours`, `.max_mb_file`, `.max_mb_ram`, `.minify`, `.compress`, `.persist`, `.normalize_host`,
-`.offline`, `.offline_max_mb`, `.offline_page_status` (`200`/`503`), `.offline_banner`, `.offline_warm_max`.
+`.offline`, `.offline_max_mb`, `.offline_page_status` (`200`/`503`), `.offline_banner`, `.offline_warm_max`, `.offline_auto_warm`.
 Switching the cache off (`enabled = 0`) takes effect in all workers within 30 seconds.
 
 ## Limits worth knowing

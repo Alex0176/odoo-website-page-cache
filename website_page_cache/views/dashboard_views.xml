@@ -38,6 +38,7 @@
                         <group>
                             <field name="offline"/>
                             <field name="offline_banner" invisible="not offline"/>
+                            <field name="offline_auto_warm" invisible="not offline"/>
                         </group>
                         <group>
                             <field name="offline_page_status" invisible="not offline"/>
