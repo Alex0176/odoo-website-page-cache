@@ -5,9 +5,11 @@ stopped (maintenance, update). No database access is needed to read it.
 
 Layout below ``<data_dir>/page_cache_offline/<db>/``::
 
-    manifest.json   hosts -> website, "<website id>|<lang>|<path>" -> page file, URL -> asset file
-    pages/<sha1>    copies of cache entries (same format as the store: JSON line + zlib body)
+    manifest.json   hosts -> website, where the cache entries are, URL -> asset file
     assets/<sha1>   answers of /web/assets/..., /web/image/..., /web/content/... found in the pages
+
+The pages are not copied: the offline server reads the entries of the store itself (files on disk,
+or the RAM backend and its disk mirror) and builds its index from their header lines.
 
 The manifest is written last and atomically, so a reader never sees a half-written package.
 """
@@ -135,11 +137,24 @@ def load_manifest(dbname):
         return {}
 
 
+def page_roots(dbname, backend):
+    """Folders that hold the cache entries, best first: the active store, then (for the RAM
+    backend) its mirror on disk, which is what is left after a host reboot."""
+    roots = [store.root(backend, dbname)]
+    if backend == "ram":
+        roots.append(store.mirror_root(dbname))
+    return roots
+
+
 def build(dbname, backend, websites, addons_paths, fetch, max_bytes, page_status=200, budget=60.0, banner=True):
     """Write the package. ``websites``: ``[{id, domain, default, codes: {url code: lang code}}]``.
     ``fetch(website, url)`` returns ``(status, content type, bytes)`` of one asset or raises.
-    Assets already in the package are kept; new ones are fetched until ``budget`` seconds are used
-    (the next run goes on). Returns counters."""
+
+    The pages themselves are NOT copied: the offline server reads the cache entries where the
+    store already keeps them (``page_roots``). Only what cannot be read without the database is
+    written here: the manifest and the bundles and pictures the pages refer to. Assets already in
+    the package are kept, new ones are fetched until ``budget`` seconds are used (the next run goes
+    on), and a page that did not change since the last run is not read again. Returns counters."""
     base = root(dbname)
     started = time.monotonic()
     old = load_manifest(dbname)
@@ -151,21 +166,18 @@ def build(dbname, backend, websites, addons_paths, fetch, max_bytes, page_status
             metas.append((meta["key"], meta.get("created", 0), path))
     chosen = pick_pages(metas, {w["id"]: {"default": w["default"], "codes": w["codes"]} for w in websites})
 
-    pages, wanted_assets = {}, {}
+    seen_old = old.get("seen", {})
+    seen, wanted_assets = {}, {}
     for slot, source in chosen.items():
-        name = "pages/" + _digest(slot)
-        target = os.path.join(base, name)
         try:
-            if not os.path.exists(target) or os.path.getmtime(target) < os.path.getmtime(source):
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                tmp = "%s.%s.tmp" % (target, os.getpid())
-                shutil.copyfile(source, tmp)
-                os.replace(tmp, target)
+            mtime = os.path.getmtime(source)
         except OSError:
             continue
-        pages[slot] = name
+        known = seen_old.get(source)
+        urls = known[1] if known and known[0] == mtime else asset_urls(read_body(source))
+        seen[source] = [mtime, urls]
         website_id = int(slot.split("|", 1)[0])
-        for url in asset_urls(read_body(target)):
+        for url in urls:
             wanted_assets.setdefault(url, website_id)
 
     assets = {}
@@ -208,15 +220,16 @@ def build(dbname, backend, websites, addons_paths, fetch, max_bytes, page_status
         for host in website.get("hosts") or hosts_of(website.get("domain")):
             hosts[host] = website["id"]
     manifest = {
-        "version": 1, "created": now, "db": dbname, "page_status": int(page_status),
+        "version": 2, "created": now, "db": dbname, "page_status": int(page_status),
         "csrf_placeholder": CSRF_PLACEHOLDER, "banner": BANNER if banner else {},
         "hosts": hosts,
         "websites": {str(w["id"]): {"default": w["default"], "codes": w["codes"]} for w in websites},
-        "addons_paths": list(addons_paths), "pages": pages, "assets": assets,
+        "addons_paths": list(addons_paths), "page_roots": page_roots(dbname, backend),
+        "page_count": len(chosen), "assets": assets, "seen": seen,
     }
     _write(os.path.join(base, MANIFEST), json.dumps(manifest, ensure_ascii=False).encode())
-    removed = _prune(base, set(pages.values()) | {a["file"] for a in assets.values()})
-    return {"pages": len(pages), "assets": len(assets), "asset_bytes": total, "fetched": fetched,
+    removed = _prune(base, {a["file"] for a in assets.values()})
+    return {"pages": len(chosen), "assets": len(assets), "asset_bytes": total, "fetched": fetched,
             "failed": failed, "pending": skipped, "removed": removed}
 
 

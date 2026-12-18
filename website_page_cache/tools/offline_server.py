@@ -4,7 +4,8 @@
 """Serve the cached pages of an Odoo website while Odoo itself is stopped.
 
 Standard library only: no Odoo import, no database access, read-only. It reads the offline package
-that the module ``website_page_cache`` writes (see ``offline.py``):
+that the module ``website_page_cache`` writes (see ``offline.py``) and the cache entries where the
+module keeps them anyway (nothing is copied for the maintenance):
 
 * a cached page is answered with its content (status 200, or 503 with ``--page-status 503``),
 * style sheets, scripts and pictures the pages refer to come from the package, files below
@@ -71,16 +72,59 @@ class Package:
         age = ((now or time.time()) - float(manifest.get("created", 0))) / 3600.0
         if max_age_hours and age > max_age_hours:
             raise PackageError("package is %.1f hours old" % age)
-        if not manifest.get("pages") or not manifest.get("hosts"):
-            raise PackageError("package has no pages")
+        if not manifest.get("hosts"):
+            raise PackageError("package has no websites")
         self.hosts = {str(k).lower(): int(v) for k, v in manifest["hosts"].items()}
-        self.pages = manifest["pages"]
         self.assets = manifest.get("assets", {})
         self.websites = manifest.get("websites", {})
+        self.pages = {}
+        for folder in manifest.get("page_roots", []):
+            self.pages = self._index(folder)
+            if self.pages:
+                break
+        if not self.pages:
+            raise PackageError("no cached pages found")
         self.banner = manifest.get("banner") or {}
         self.csrf = str(manifest.get("csrf_placeholder") or "").encode()
         self.page_status = int(page_status or manifest.get("page_status") or 200)
         self.addons = [os.path.realpath(p) for p in manifest.get("addons_paths", []) if os.path.isdir(p)]
+
+    def _index(self, folder):
+        """``{"<website>|<lang>|<path>": file}`` from the header lines of the cache entries in
+        ``folder`` (layout ``<xx>/<sha1>``). Of several entries for one page the one an anonymous
+        visitor on the canonical host gets wins, then the newest."""
+        best = {}
+        try:
+            subs = [e.path for e in os.scandir(folder) if e.is_dir()]
+        except OSError:
+            return {}
+        for sub in subs:
+            try:
+                files = [e.path for e in os.scandir(sub) if e.is_file() and not e.name.endswith(".tmp")]
+            except OSError:
+                continue
+            for path in files:
+                try:
+                    with open(path, "rb") as handle:
+                        meta = json.loads(handle.readline(262144))
+                    key = meta["key"]
+                    website_id, host, lang, page = key[0], key[1], key[2], key[3]
+                except (OSError, ValueError, KeyError, IndexError, TypeError):
+                    continue
+                site = self.websites.get(str(website_id))
+                if site is None or not isinstance(page, str) or not page.startswith("/"):
+                    continue
+                for url_code, code in site.get("codes", {}).items():
+                    if code == lang and (page == "/" + url_code or page.startswith("/" + url_code + "/")):
+                        page = page[len(url_code) + 1:] or "/"
+                        break
+                consent = bool(key[6]) if len(key) > 6 else False
+                rank = (0 if host == "canonical" else 1 if host == "other:1" else 2, 1 if consent else 0,
+                        -float(meta.get("created") or 0))
+                slot = "%s|%s|%s" % (website_id, lang, page)
+                if slot not in best or rank < best[slot][0]:
+                    best[slot] = (rank, path)
+        return {slot: value[1] for slot, value in best.items()}
 
     # -- lookups -------------------------------------------------------------
     def website(self, host):
@@ -120,8 +164,10 @@ class Package:
                 break
         else:
             return None
-        raw = self._file(name)
-        if not raw:
+        try:
+            with open(name, "rb") as handle:
+                raw = handle.read()
+        except OSError:
             return None
         head, _sep, payload = raw.partition(b"\n")
         try:

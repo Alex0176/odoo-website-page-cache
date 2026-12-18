@@ -32,6 +32,7 @@ class TestOffline(BaseCase):
         for target, attr, value in (
             (store, "root", lambda backend, dbname=None: f"{self.tmp}/{backend}/{dbname or ''}"),
             (offline, "root", lambda dbname: f"{self.tmp}/offline/{dbname}"),
+            (store, "mirror_root", lambda dbname: f"{self.tmp}/mirror/{dbname}"),
         ):
             patcher = patch.object(target, attr, value)
             patcher.start()
@@ -140,6 +141,24 @@ class TestOffline(BaseCase):
             server.Package(os.path.join(self.tmp, "nothing"))
         self.assertEqual(server.main(["--package", os.path.join(self.tmp, "nothing"), "--port", "1"]), 3)
 
+    def test_pages_are_read_from_the_store_not_copied(self):
+        self._page("/")
+        self._build()
+        self.assertFalse(os.path.exists(os.path.join(offline.root("db"), "pages")))
+        self._page("/spaeter")                                  # cached after the last package run
+        self.assertIsNotNone(self._package().page(1, "/spaeter"))
+        # RAM backend: the store is preferred, its disk mirror is used when the RAM is empty (reboot)
+        key = [1, "canonical", "de_DE", "/ram", 0, 0, False]
+        store.save("ram", "db", key, {"headers": [], "created": time.time()}, HOME)
+        offline.build("db", "ram", SITES, [self.addons], self._fetch, 10**7)
+        self.assertIsNotNone(self._package().page(1, "/ram"))
+        store.mirror_sync("db", 10**7)
+        store.clear("ram", "db")
+        self.assertIsNotNone(self._package().page(1, "/ram"))
+        store.mirror_clear("db")
+        with self.assertRaises(server.PackageError):
+            self._package()
+
     def test_budget_and_broken_assets(self):
         self._page("/", body=HOME + b'<img src="/web/image/8/missing.png"/>')
         result = self._build()
@@ -151,6 +170,6 @@ class TestOffline(BaseCase):
         self.assertEqual(self._build()["fetched"], 1)
         store.clear("file", "db")
         self._page("/")
-        self.assertEqual(self._build()["pages"], 1)                            # dropped pages leave the package
+        self.assertEqual(self._build()["pages"], 1)                            # dropped pages are gone at once
         self.assertIsNone(self._package().page(1, "/neu"))
         self.assertIsNone(self._package().page(1, "/en/"))                     # no English home page cached

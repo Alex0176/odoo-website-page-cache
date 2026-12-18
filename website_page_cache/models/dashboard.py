@@ -170,7 +170,7 @@ class PageCacheDashboard(models.TransientModel):
             age = max(0, int((time.time() - manifest.get("created", 0)) / 60))
             text = env._(
                 "%(pages)s pages, %(assets)s files (%(size)s), written %(age)s minutes ago",
-                pages=len(manifest.get("pages", {})), assets=len(manifest.get("assets", {})),
+                pages=manifest.get("page_count", 0), assets=len(manifest.get("assets", {})),
                 size=human_bytes(sum(a.get("size", 0) for a in manifest.get("assets", {}).values())), age=age)
             if state.get("pending"):
                 text += env._("; preloading: %(left)s websites left", left=len(state["pending"]))

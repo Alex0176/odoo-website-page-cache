@@ -194,13 +194,18 @@ the module is loaded: **restart Odoo after updating the module**.
 During an update Odoo is down for a minute or two. With the **offline package** switched on
 (dashboard, off by default), visitors keep seeing the public pages in that time instead of an error:
 
-* Every 10 minutes a cron writes a package below `<data_dir>/page_cache_offline/<db>/`: the cached
-  pages (one per website and path, the version an anonymous visitor on the canonical host gets), a
-  `manifest.json` (host names -> website, path -> page, URL -> file) and the answers of all
-  `/web/assets/...`, `/web/image/...` and `/web/content/...` URLs these pages refer to (limit
-  `offline_max_mb`, default 1024). Files with a version in their URL are fetched once, the others
-  again after a day. The manifest is written last and atomically.
-* `tools/offline_server.py` serves the package. It uses the Python standard library only: no Odoo
+* The pages are **not copied**: the offline server reads the cache entries where the module keeps
+  them anyway (the files of the file backend, or the RAM backend and its mirror on disk) and builds
+  its index from their header lines when it starts. Of several entries for one page it takes the
+  one an anonymous visitor on the canonical host gets.
+* What cannot be read without the database is prepared by a cron every 10 minutes below
+  `<data_dir>/page_cache_offline/<db>/`: a small `manifest.json` (host names -> website, languages,
+  addons paths, where the entries are, URL -> file) and the answers of all `/web/assets/...`,
+  `/web/image/...` and `/web/content/...` URLs the pages refer to (limit `offline_max_mb`, default
+  1024). Only new files are fetched: files with a version in their URL once, the others again
+  after a day, and a page that did not change is not read again. The manifest is written last and
+  atomically.
+* `tools/offline_server.py` serves pages and files. It uses the Python standard library only: no Odoo
   import, no database access, read-only. Cached pages are answered with status 200 (or 503 with the
   page as content, a switch), files below `/<module>/static/` come straight from the addons paths,
   and **everything else gets a 503 maintenance page** with `Retry-After`: POST requests, sign-in,
@@ -221,7 +226,8 @@ It exits with code 3 when the package is missing, unreadable or older than `--ma
 systemd unit can fall back to a plain maintenance page. A typical setup is a second unit that is
 started when the Odoo unit stops (`ExecStopPost`) and stopped before Odoo starts (`ExecStartPre`).
 
-Worth knowing: only what is in the cache is served, pages can be up to ten minutes old, visitors
+Worth knowing: only what is in the cache is served, pictures added in the last ten minutes may be
+missing, visitors
 who were signed in see the public version, forms on the pages do not work while Odoo is down, and
 anything Odoo itself would have refused (for example by a blocklist module) is not checked by the
 offline server, which only ever reads files of the package and of `static/` folders.
