@@ -147,7 +147,7 @@ def page_roots(dbname, backend):
 
 
 def build(dbname, backend, websites, addons_paths, fetch, max_bytes, page_status=200, budget=60.0, banner=True,
-          ttl=0):
+          ttl=0, merge_roots=False):
     """Write the package. ``websites``: ``[{id, domain, default, codes: {url code: lang code}}]``.
     ``fetch(website, url)`` returns ``(status, content type, bytes)`` of one asset or raises.
 
@@ -226,7 +226,7 @@ def build(dbname, backend, websites, addons_paths, fetch, max_bytes, page_status
         "hosts": hosts,
         "websites": {str(w["id"]): {"default": w["default"], "codes": w["codes"]} for w in websites},
         "addons_paths": list(addons_paths), "page_roots": page_roots(dbname, backend),
-        "page_count": len(chosen), "ttl": int(ttl), "assets": assets, "seen": seen,
+        "page_count": len(chosen), "ttl": int(ttl), "merge_roots": bool(merge_roots), "assets": assets, "seen": seen,
     }
     _write(os.path.join(base, MANIFEST), json.dumps(manifest, ensure_ascii=False).encode())
     removed = _prune(base, {a["file"] for a in assets.values()})

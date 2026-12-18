@@ -83,10 +83,16 @@ class Package:
         self.ttl = float(manifest.get("ttl") or 0)
         self.now = now or time.time()
         self.pages = {}
+        best = {}
         for folder in manifest.get("page_roots", []):
-            self.pages = self._index(folder)
-            if self.pages:
+            # normally the first folder with entries is taken (the live cache; its disk mirror only
+            # after a reboot). With "merge_roots" all folders count and the newest entry of a page
+            # wins: more pages, but a page that was removed from the live cache because it changed
+            # is served in its last stored version.
+            self._index(folder, best)
+            if best and not manifest.get("merge_roots"):
                 break
+        self.pages = {slot: value[1] for slot, value in best.items()}
         if not self.pages:
             raise PackageError("no cached pages found")
         self.banner = manifest.get("banner") or {}
@@ -94,15 +100,15 @@ class Package:
         self.page_status = int(page_status or manifest.get("page_status") or 200)
         self.addons = [os.path.realpath(p) for p in manifest.get("addons_paths", []) if os.path.isdir(p)]
 
-    def _index(self, folder):
-        """``{"<website>|<lang>|<path>": file}`` from the header lines of the cache entries in
-        ``folder`` (layout ``<xx>/<sha1>``). Of several entries for one page the one an anonymous
-        visitor on the canonical host gets wins, then the newest."""
-        best = {}
+    def _index(self, folder, best):
+        """Add the cache entries in ``folder`` (layout ``<xx>/<sha1>``) to ``best``:
+        ``{"<website>|<lang>|<path>": (rank, file)}``, read from their header lines. Of several
+        entries for one page the one an anonymous visitor on the canonical host gets wins, then
+        the newest."""
         try:
             subs = [e.path for e in os.scandir(folder) if e.is_dir()]
         except OSError:
-            return {}
+            return
         for sub in subs:
             try:
                 files = [e.path for e in os.scandir(sub) if e.is_file() and not e.name.endswith(".tmp")]
@@ -131,7 +137,6 @@ class Package:
                 slot = "%s|%s|%s" % (website_id, lang, page)
                 if slot not in best or rank < best[slot][0]:
                     best[slot] = (rank, path)
-        return {slot: value[1] for slot, value in best.items()}
 
     # -- lookups -------------------------------------------------------------
     def website(self, host):

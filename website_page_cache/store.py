@@ -327,19 +327,29 @@ def mirror_clear(dbname):
     shutil.rmtree(mirror_root(dbname), ignore_errors=True)
 
 
-def mirror_sync(dbname, max_bytes, ram_backend="ram"):
+def mirror_sync(dbname, max_bytes, ram_backend="ram", keep_gone=0):
     """Bring the mirror in line with the RAM backend: copy what is missing or newer (only that),
     remove what is gone, stay below ``max_bytes``. Returns ``(copied, removed)``. Does nothing while
-    a restore is unfinished."""
+    a restore is unfinished.
+
+    ``keep_gone`` (seconds): entries that are gone from RAM are kept in the mirror that long (by
+    their modification time) instead of being removed at once. The offline server can then serve
+    the last version of a page that was removed from the cache, e.g. after an update of modules.
+    Kept entries make room first when the mirror is full."""
     mirror = mirror_root(dbname)
     if os.path.exists(os.path.join(mirror, RESTORE_MARKER)):
         return 0, 0
     source = _tree(root(ram_backend, dbname))
     target = _tree(mirror)
     removed = 0
-    for rel in set(target) - set(source):
+    now = time.time()
+    gone = sorted(set(target) - set(source), key=lambda rel: target[rel][1])   # oldest first
+    for rel in list(gone):
+        if keep_gone and now - target[rel][1] <= keep_gone:
+            continue
         if drop(os.path.join(mirror, rel)):
             target.pop(rel)
+            gone.remove(rel)
             removed += 1
     total = sum(size for size, _m in target.values())
     copied = 0
@@ -347,10 +357,19 @@ def mirror_sync(dbname, max_bytes, ram_backend="ram"):
         known = target.get(rel)
         if known and known[1] >= mtime:
             continue
-        if total - (known[0] if known else 0) + size > max_bytes:
+        need = total - (known[0] if known else 0) + size
+        while need > max_bytes and gone:          # kept old versions give way to current pages
+            victim = gone.pop(0)
+            if drop(os.path.join(mirror, victim)):
+                freed = target.pop(victim)[0]
+                total -= freed
+                need -= freed
+                removed += 1
+        if need > max_bytes:
             continue
         if _copy(os.path.join(root(ram_backend, dbname), rel), os.path.join(mirror, rel), mtime):
             total += size - (known[0] if known else 0)
+            target[rel] = (size, mtime)
             copied += 1
     return copied, removed
 

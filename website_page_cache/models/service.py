@@ -143,7 +143,8 @@ class PageCacheService(models.AbstractModel):
             os.path.isdir(mirror) and not os.path.isdir(store.root("ram", cr.dbname))
         ):
             return f"restored {store.mirror_restore(cr.dbname, 20.0)}"
-        copied, removed = store.mirror_sync(cr.dbname, st["max_bytes"])
+        copied, removed = store.mirror_sync(
+            cr.dbname, st["max_bytes"], keep_gone=st["ttl"] if self._offline_keep_old() else 0)
         return f"+{copied} -{removed}"
 
     @api.model
@@ -232,6 +233,12 @@ class PageCacheService(models.AbstractModel):
         return self._params()["offline"].strip().lower() not in ("0", "false", "no", "")
 
     @api.model
+    def _offline_keep_old(self):
+        """Switch "more pages, possibly an older version": only with the offline package on."""
+        return self._offline_on() and self._params()["offline_keep_old"].strip().lower() not in (
+            "0", "false", "no", "")
+
+    @api.model
     def _offline_websites(self):
         """Websites with a domain: what the offline server needs to map a request to a page."""
         result = []
@@ -279,7 +286,7 @@ class PageCacheService(models.AbstractModel):
             [path for path in config["addons_path"] if os.path.isdir(path)],
             self._offline_fetch,
             int(settings._number(params["offline_max_mb"], 1024) * 1048576),
-            page_status=status, budget=budget, ttl=st["ttl"],
+            page_status=status, budget=budget, ttl=st["ttl"], merge_roots=self._offline_keep_old(),
             banner=params["offline_banner"].strip().lower() not in ("0", "false", "no", ""))
         _logger.info("page cache offline package: %s", result)
         return result

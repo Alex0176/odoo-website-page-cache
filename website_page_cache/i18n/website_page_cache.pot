@@ -796,3 +796,13 @@ msgstr ""
 #: model:ir.model.fields,help:website_page_cache.field_website_page_cache_dashboard__offline_auto_warm
 msgid "An update of modules or a change of a view removes every page from the cache. With this switch the pages of the sitemaps are visited again in the background as soon as that happens, so the next maintenance finds a filled cache."
 msgstr ""
+
+#. module: website_page_cache
+#: model:ir.model.fields,field_description:website_page_cache.field_website_page_cache_dashboard__offline_keep_old
+msgid "More offline pages, possibly an older version"
+msgstr ""
+
+#. module: website_page_cache
+#: model:ir.model.fields,help:website_page_cache.field_website_page_cache_dashboard__offline_keep_old
+msgid "Keep the last stored version of pages that were removed from the cache (for example after an update of modules) on disk for the maximum age, and let the offline server use it when the live cache has no current one. More pages stay reachable during a maintenance, but a page that was changed or unpublished can be served in its old version. Needs the RAM backend with its disk mirror."
+msgstr ""

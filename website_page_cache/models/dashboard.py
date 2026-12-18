@@ -63,6 +63,12 @@ class PageCacheDashboard(models.TransientModel):
         help="An update of modules or a change of a view removes every page from the cache. With this "
         "switch the pages of the sitemaps are visited again in the background as soon as that happens, "
         "so the next maintenance finds a filled cache.")
+    offline_keep_old = fields.Boolean(
+        string="More offline pages, possibly an older version",
+        help="Keep the last stored version of pages that were removed from the cache (for example after an "
+        "update of modules) on disk for the maximum age, and let the offline server use it when the live "
+        "cache has no current one. More pages stay reachable during a maintenance, but a page that was "
+        "changed or unpublished can be served in its old version. Needs the RAM backend with its disk mirror.")
     offline_info = fields.Char(string="Offline package", compute="_compute_offline_info")
 
     backend_in_use = fields.Char(compute="_compute_overview")
@@ -107,6 +113,7 @@ class PageCacheDashboard(models.TransientModel):
             "offline_page_status": "503" if params["offline_page_status"].strip() == "503" else "200",
             "offline_banner": params["offline_banner"].strip().lower() not in ("0", "false", "no", ""),
             "offline_auto_warm": params["offline_auto_warm"].strip().lower() not in ("0", "false", "no", ""),
+            "offline_keep_old": params["offline_keep_old"].strip().lower() not in ("0", "false", "no", ""),
         })
         return {k: v for k, v in res.items() if k in fields_list or not fields_list}
 
@@ -128,6 +135,7 @@ class PageCacheDashboard(models.TransientModel):
             ("offline_page_status", lambda: rec.offline_page_status or "200"),
             ("offline_banner", lambda: "1" if rec.offline_banner else "0"),
             ("offline_auto_warm", lambda: "1" if rec.offline_auto_warm else "0"),
+            ("offline_keep_old", lambda: "1" if rec.offline_keep_old else "0"),
         ):
             if name in vals:
                 params.set_param(PARAM + name, value())

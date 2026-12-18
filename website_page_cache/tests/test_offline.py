@@ -175,6 +175,35 @@ class TestOffline(BaseCase):
         with self.assertRaises(server.PackageError):
             self._package()
 
+    def test_more_pages_with_older_versions_is_a_switch(self):
+        def ram_page(path, text):
+            key = [1, "canonical", "de_DE", path, 0, 0, False]
+            store.save("ram", "db", key, {"headers": [], "created": time.time()}, text)
+            return store._path("ram", "db", key)
+
+        old = ram_page("/alt", b"<html><body>alte Fassung</body></html>")
+        ram_page("/bleibt", b"<html><body>bleibt</body></html>")
+        self.assertEqual(store.mirror_sync("db", 10**7, keep_gone=3600), (2, 0))
+        store.drop(old)                                       # the page changed: gone from the live cache
+        self.assertEqual(store.mirror_sync("db", 10**7, keep_gone=3600), (0, 0))   # the mirror keeps it
+        offline.build("db", "ram", SITES, [self.addons], self._fetch, 10**7)
+        self.assertIsNone(self._package().page(1, "/alt"))    # switch off: only the live cache counts
+        offline.build("db", "ram", SITES, [self.addons], self._fetch, 10**7, merge_roots=True)
+        package = self._package()
+        self.assertIn(b"alte Fassung", package.page(1, "/alt")[1])
+        self.assertIn(b"bleibt", package.page(1, "/bleibt")[1])
+        time.sleep(0.02)
+        ram_page("/alt", b"<html><body>neue Fassung</body></html>")   # rendered again: the new one wins
+        self.assertIn(b"neue Fassung", self._package().page(1, "/alt")[1])
+        # without the switch the mirror follows deletions at once; kept versions expire and give way
+        store.clear("ram", "db")
+        ram_page("/bleibt", b"<html><body>bleibt</body></html>")
+        self.assertEqual(store.mirror_sync("db", 10**7, keep_gone=0)[1], 1)
+        store.clear("ram", "db")
+        self.assertEqual(store.mirror_sync("db", 10**7, keep_gone=3600)[1], 0)
+        ram_page("/voll", b"x" * 200)
+        self.assertEqual(store.mirror_sync("db", 150, keep_gone=3600), (1, 1))   # full: the kept one goes
+
     def test_budget_and_broken_assets(self):
         self._page("/", body=HOME + b'<img src="/web/image/8/missing.png"/>')
         result = self._build()
