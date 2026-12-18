@@ -219,12 +219,17 @@ During an update Odoo is down for a minute or two. With the **offline package** 
 
 ```
 offline_server.py --package /var/lib/odoo/page_cache_offline/<db> --port 8069 --port 8072 \
-    [--fallback-html maintenance.html] [--max-age-hours 24] [--page-status 200|503] [--check]
+    [--fallback-html maintenance.html] [--max-age-hours 24] [--page-status 200|503] \\
+    [--health-fail-file <path>] [--check]
 ```
 
 `GET /web/health` (Odoo's health check) is always answered with 200: a reverse proxy that checks it
 keeps the backend in rotation, otherwise visitors would get the error page of the proxy after a few
-seconds. Entries past the maximum age of the cache are not served, and the cron removes entries of
+seconds. With a standby server the opposite is wanted during a switch-over: start the offline server with
+`--health-fail-file <path>`; while that file exists the health check is answered with 503 (the
+proxy moves the traffic to the standby) and the cached pages are still served. The file is looked
+up for every check, so the switch-over procedure only has to create and remove it.
+Entries past the maximum age of the cache are not served, and the cron removes entries of
 changed pages before it writes the manifest; a page changed in the last ten minutes before the stop
 can still be served in its old version.
 

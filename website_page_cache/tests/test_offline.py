@@ -127,6 +127,18 @@ class TestOffline(BaseCase):
         self.assertEqual(server.answer(None, "GET", "", "/web/health", b"M")[0], 200)       # even without a package
         self.assertEqual(server.answer(package, "POST", "www.example.org", "/web/health", b"M")[0], 503)
         self.assertEqual(server.answer(package, "GET", "www.example.org", "/web/healthx", b"M")[0], 503)
+        # switch-over to a standby server: the check fails, the pages are still served
+        status, headers, body = server.answer(package, "GET", "www.example.org", "/web/health", b"M", health_ok=False)
+        self.assertEqual((status, body), (503, b'{"status": "fail"}'))
+        self.assertEqual(server.answer(package, "GET", "www.example.org", "/", b"M", health_ok=False)[0], 200)
+        flag = os.path.join(self.tmp, "standby-takes-over")
+        handler = server.Handler.__new__(server.Handler)
+        handler.health_fail_files = (flag,)
+        self.assertTrue(handler._health_ok())
+        open(flag, "w").close()
+        self.assertFalse(handler._health_ok())
+        os.unlink(flag)
+        self.assertTrue(handler._health_ok())          # looked up for every request, no restart needed
         # an entry past the maximum age of the cache is not served
         self.assertIsNotNone(self._package().page(1, "/"))
         with self.assertRaises(server.PackageError):

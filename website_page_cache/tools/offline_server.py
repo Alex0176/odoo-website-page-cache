@@ -12,13 +12,17 @@ module keeps them anyway (nothing is copied for the maintenance):
   ``/<module>/static/`` from the addons paths listed in the manifest,
 * everything else (POST, sign-in, portal, cart, unknown pages) gets the maintenance page with
   status 503 and ``Retry-After``,
-* ``GET /web/health`` (Odoo's health check) is always answered with 200, so that a reverse proxy
-  keeps the backend in rotation and visitors do not get the error page of the proxy.
+* ``GET /web/health`` (Odoo's health check) is answered with 200, so that a reverse proxy keeps
+  the backend in rotation and visitors do not get the error page of the proxy. With a standby
+  server the opposite is wanted during a switch-over: while a file given with
+  ``--health-fail-file`` exists, the check is answered with 503 and the proxy moves the traffic to
+  the standby, while this server still serves the cached pages to whoever reaches it.
 
 Usage::
 
     offline_server.py --package /var/lib/odoo/page_cache_offline/<db> --port 8069 --port 8072 \\
-        [--fallback-html maintenance.html] [--max-age-hours 24] [--page-status 200|503]
+        [--fallback-html maintenance.html] [--max-age-hours 24] [--page-status 200|503] \\
+        [--health-fail-file /run/odoo/standby-takes-over]
 
 Exit code 3 when the package is missing, unreadable or older than ``--max-age-hours``: the caller
 (for example a systemd unit) can then start its plain maintenance page instead.
@@ -234,8 +238,11 @@ class Package:
         return body[:match.end()] + bar + body[match.end():]
 
 
-def answer(package, method, host, target, fallback_html):
-    """The whole decision, without any socket: ``(status, headers, body)``."""
+def answer(package, method, host, target, fallback_html, health_ok=True):
+    """The whole decision, without any socket: ``(status, headers, body)``.
+
+    ``health_ok`` False: the health check is answered with 503 while pages are still served. That
+    is what a reverse proxy needs to move the traffic to a standby server during a switch-over."""
     def maintenance():
         return 503, [("Content-Type", "text/html; charset=utf-8"), ("Retry-After", "120"),
                      ("X-Robots-Tag", "noindex"), ("Cache-Control", "no-store")], fallback_html
@@ -244,7 +251,11 @@ def answer(package, method, host, target, fallback_html):
     path = parts.path or "/"
     if method in ("GET", "HEAD") and path == HEALTH_PATH:
         # the health check of a reverse proxy: a failing check would take the backend out and
-        # visitors would get the error page of the proxy instead of the pages served here
+        # visitors would get the error page of the proxy instead of the pages served here.
+        # With a standby server that is exactly what is wanted: see ``--health-fail-file``.
+        if not health_ok:
+            return 503, [("Content-Type", "application/json"), ("Cache-Control", "no-store"),
+                         ("Retry-After", "30")], b'{"status": "fail"}'
         return 200, [("Content-Type", "application/json"), ("Cache-Control", "no-store")], b'{"status": "pass"}'
     if method not in ("GET", "HEAD") or package is None:
         return maintenance()
@@ -284,11 +295,17 @@ class Handler(BaseHTTPRequestHandler):
     timeout = 20
     package = None
     fallback_html = DEFAULT_PAGE.encode()
+    health_fail_files = ()
+
+    def _health_ok(self):
+        # looked up for every check: the file appears and disappears while the server runs
+        return not any(os.path.exists(path) for path in self.health_fail_files)
 
     def _serve(self):
         try:
             status, headers, body = answer(self.package, self.command, self.headers.get("X-Forwarded-Host")
-                                           or self.headers.get("Host"), self.path, self.fallback_html)
+                                           or self.headers.get("Host"), self.path, self.fallback_html,
+                                           self._health_ok())
         except Exception:  # noqa: BLE001 - never show a traceback to a visitor
             status, headers, body = answer(None, "GET", "", "/", self.fallback_html)
         ctype = dict(headers).get("Content-Type", "")
@@ -329,6 +346,10 @@ def main(argv=None):
     parser.add_argument("--fallback-html", help="file with the maintenance page (status 503)")
     parser.add_argument("--max-age-hours", type=float, default=24.0, help="0 = any age")
     parser.add_argument("--page-status", type=int, choices=(200, 503), help="overrides the manifest")
+    parser.add_argument("--health-fail-file", action="append", default=[],
+                        help="while this file exists, GET /web/health is answered with 503 (pages are still "
+                             "served): a reverse proxy then moves the traffic to the standby server. May be "
+                             "given several times.")
     parser.add_argument("--check", action="store_true", help="only test the package and exit")
     args = parser.parse_args(argv)
     try:
@@ -340,6 +361,7 @@ def main(argv=None):
         print("ok: %d pages, %d assets, %d hosts" % (len(package.pages), len(package.assets), len(package.hosts)))
         return 0
     Handler.package = package
+    Handler.health_fail_files = tuple(args.health_fail_file)
     if args.fallback_html:
         try:
             with open(args.fallback_html, "rb") as handle:
