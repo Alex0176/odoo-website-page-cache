@@ -1,0 +1,152 @@
+# Copyright 2026 Biricon IT Services GmbH
+# License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl).
+import importlib.util
+import os
+import shutil
+import tempfile
+import time
+from unittest.mock import patch
+
+from odoo.tests import BaseCase, tagged
+
+from .. import offline, store
+
+SERVER = os.path.join(os.path.dirname(os.path.dirname(__file__)), "tools", "offline_server.py")
+spec = importlib.util.spec_from_file_location("page_cache_offline_server", SERVER)
+server = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(server)
+
+SITES = [{"id": 1, "domain": "https://www.example.org", "default": "de_DE",
+          "codes": {"de": "de_DE", "en": "en_GB"}}]
+HOME = (b'<html><head><link href="/web/assets/1/abc/web.assets_frontend.min.css"/></head>'
+        b'<body class="x"><img src="/web/image/7-deadbeef/logo.png"/>'
+        b'<input value="@@website_page_cache:csrf@@"/><p>Startseite</p></body></html>')
+
+
+@tagged("post_install", "-at_install")
+class TestOffline(BaseCase):
+    def setUp(self):
+        super().setUp()
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for target, attr, value in (
+            (store, "root", lambda backend, dbname=None: f"{self.tmp}/{backend}/{dbname or ''}"),
+            (offline, "root", lambda dbname: f"{self.tmp}/offline/{dbname}"),
+        ):
+            patcher = patch.object(target, attr, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addons = os.path.join(self.tmp, "addons")
+        os.makedirs(os.path.join(self.addons, "mod", "static", "src"))
+        with open(os.path.join(self.addons, "mod", "static", "src", "a.css"), "w") as handle:
+            handle.write("body{}")
+        with open(os.path.join(self.addons, "mod", "secret.py"), "w") as handle:
+            handle.write("SECRET")
+        self.fetched = []
+
+    def _page(self, path, lang="de_DE", host="canonical", consent=False, body=HOME, website=1):
+        key = [website, host, lang, path, 0, 0, consent]
+        self.assertTrue(store.save("file", "db", key, {"headers": [["Content-Type", "text/html; charset=utf-8"]],
+                                                       "created": time.time()}, body))
+
+    def _fetch(self, website, url):
+        self.fetched.append(url)
+        if "missing" in url:
+            return 404, "text/html", b"no"
+        return 200, "text/css" if url.endswith(".css") else "image/png", b"DATA:" + url.encode()
+
+    def _build(self, **kw):
+        return offline.build("db", "file", SITES, [self.addons], self._fetch, 10**7, **kw)
+
+    def _package(self, **kw):
+        return server.Package(offline.root("db"), **kw)
+
+    def test_pure_helpers(self):
+        self.assertEqual(offline.hosts_of("https://www.example.org/"), ["example.org", "www.example.org"])
+        self.assertEqual(offline.hosts_of("shop.example.org"), ["shop.example.org", "www.shop.example.org"])
+        self.assertEqual(offline.asset_urls(
+            b'<a style="background:url(&quot;/web/image/5/x.jpg&quot;)" data-src="/web/assets/1/a/b.js"></a>'),
+            ["/web/image/5/x.jpg", "/web/assets/1/a/b.js"])
+        picked = offline.pick_pages([
+            ([1, "other:0", "de_DE", "/shop", 0, 0, False], 5, "foreign"),
+            ([1, "canonical", "de_DE", "/shop", 0, 0, True], 9, "consent"),
+            ([1, "canonical", "de_DE", "/shop", 0, 0, False], 1, "plain"),
+            ([1, "canonical", "en_GB", "/shop", 0, 0, False], 9, "wrong language for the path"),
+            ([1, "canonical", "en_GB", "/en/shop", 0, 0, False], 2, "english"),
+        ], {1: {"default": "de_DE", "codes": {"de": "de_DE", "en": "en_GB"}}})
+        self.assertEqual(picked, {"1|/shop": "plain", "1|/en/shop": "english"})
+
+    def test_build_and_serve(self):
+        self._page("/")
+        self._page("/en/shop", lang="en_GB", body=HOME.replace(b"Startseite", b"Shop"))
+        result = self._build()
+        self.assertEqual((result["pages"], result["assets"], result["failed"]), (2, 2, 0))
+        again = self._build()
+        self.assertEqual((again["fetched"], len(self.fetched)), (0, 2))   # versioned files are kept
+        package = self._package()
+        fallback = b"MAINT"
+
+        status, headers, body = server.answer(package, "GET", "www.example.org:443", "/", fallback)
+        self.assertEqual(status, 200)
+        self.assertIn(("X-Page-Cache", "OFFLINE"), headers)
+        self.assertIn(b"Startseite", body)
+        self.assertNotIn(b"@@website_page_cache", body)
+        self.assertIn("Wartungsarbeiten".encode(), body)                  # the notice, in German
+        self.assertLess(body.index(b'<body class="x">'), body.index(b"Wartungsarbeiten"))
+        self.assertIn(b"Maintenance in progress", server.answer(package, "GET", "example.org", "/en/shop", fallback)[2])
+        self.assertEqual(server.answer(package, "HEAD", "example.org", "/en/shop/", fallback)[0], 200)
+
+        css = server.answer(package, "GET", "www.example.org", "/web/assets/1/abc/web.assets_frontend.min.css", fallback)
+        self.assertEqual((css[0], dict(css[1])["Content-Type"]), (200, "text/css"))
+        self.assertEqual(server.answer(package, "GET", "www.example.org", "/web/image/7-deadbeef/logo.png?x=1", fallback)[0], 200)
+        self.assertEqual(server.answer(package, "GET", "www.example.org", "/web/image/999", fallback)[0], 404)
+        self.assertEqual(server.answer(package, "GET", "www.example.org", "/mod/static/src/a.css", fallback)[2], b"body{}")
+
+        for method, host, target in (
+            ("POST", "www.example.org", "/"), ("GET", "unknown.example.com", "/"),
+            ("GET", "www.example.org", "/web/login"), ("GET", "www.example.org", "/en/my/orders"),
+            ("GET", "www.example.org", "/shop/cart"), ("GET", "www.example.org", "/not-cached"),
+            ("GET", "www.example.org", "/?debug=1"), ("GET", "www.example.org", "/odoo"),
+        ):
+            status, headers, body = server.answer(package, method, host, target, fallback)
+            self.assertEqual((status, body), (503, fallback), (method, host, target))
+            self.assertEqual(dict(headers)["Retry-After"], "120")
+
+    def test_static_files_stay_inside_static(self):
+        self._page("/")
+        self._build()
+        package = self._package()
+        for target in ("/mod/static/../secret.py", "/mod/static/%2e%2e/secret.py", "/mod/static/src/../../secret.py",
+                       "/mod/static//etc/passwd", "/mod/static/src/missing.css"):
+            status, _headers, body = server.answer(package, "GET", "www.example.org", target, b"M")
+            self.assertIn(status, (404, 503), target)
+            self.assertNotIn(b"SECRET", body)
+
+    def test_switches_and_age(self):
+        self._page("/")
+        self._build(page_status=503, banner=False)
+        package = self._package()
+        status, headers, body = server.answer(package, "GET", "www.example.org", "/", b"M")
+        self.assertEqual((status, dict(headers)["Retry-After"]), (503, "120"))
+        self.assertIn(b"Startseite", body)
+        self.assertNotIn(b"Wartungsarbeiten", body)
+        self.assertEqual(self._package(page_status=200).page_status, 200)   # the command line wins
+        with self.assertRaises(server.PackageError):
+            server.Package(offline.root("db"), max_age_hours=1, now=time.time() + 7200)
+        with self.assertRaises(server.PackageError):
+            server.Package(os.path.join(self.tmp, "nothing"))
+        self.assertEqual(server.main(["--package", os.path.join(self.tmp, "nothing"), "--port", "1"]), 3)
+
+    def test_budget_and_broken_assets(self):
+        self._page("/", body=HOME + b'<img src="/web/image/8/missing.png"/>')
+        result = self._build()
+        self.assertEqual((result["assets"], result["failed"]), (2, 1))
+        self._page("/neu", body=b'<html><body><img src="/web/image/9-cafe0000/n.png"/></body></html>')
+        late = self._build(budget=0.0)
+        self.assertEqual((late["fetched"], late["pending"]), (0, 2))           # out of time: next run
+        self.assertEqual(late["assets"], 2)                                    # what was there stays
+        self.assertEqual(self._build()["fetched"], 1)
+        store.clear("file", "db")
+        self._page("/")
+        self.assertEqual(self._build()["pages"], 1)                            # dropped pages leave the package
+        self.assertIsNone(self._package().page(1, "/neu"))

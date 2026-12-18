@@ -1,12 +1,14 @@
 # Copyright 2026 Biricon IT Services GmbH
 # License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl).
+import json
+import time
 from datetime import timedelta
 
 from markupsafe import Markup, escape
 
 from odoo import api, fields, models
 
-from .. import changes, fit, settings, store, triggers
+from .. import changes, fit, offline, settings, store, triggers
 
 PARAM = settings.PREFIX
 
@@ -43,6 +45,20 @@ class PageCacheDashboard(models.TransientModel):
         string="Disk limit (MB)")
     max_mb_ram = fields.Integer(
         string="RAM budget (MB)", help="The most memory the RAM cache may use. Also the limit the \"fits into RAM\" verdict is measured against.")
+
+    offline = fields.Boolean(
+        string="Offline package for maintenance",
+        help="Keep a copy of the cached pages with their style sheets, scripts and pictures that a small "
+        "stand-alone server (tools/offline_server.py) can serve while Odoo is stopped.")
+    offline_max_mb = fields.Integer(string="Offline assets limit (MB)")
+    offline_page_status = fields.Selection(
+        [("200", "200 (normal page)"), ("503", "503 with the page as content")],
+        string="Status of offline pages",
+        help="What the offline server answers for a cached page. Everything else always gets 503.")
+    offline_banner = fields.Boolean(
+        string="Maintenance notice on offline pages",
+        help="Show a thin bar at the top of offline pages saying that sign-in, cart and forms are back soon.")
+    offline_info = fields.Char(string="Offline package", compute="_compute_offline_info")
 
     backend_in_use = fields.Char(compute="_compute_overview")
     entries = fields.Char(string="Cached pages", compute="_compute_overview")
@@ -81,6 +97,10 @@ class PageCacheDashboard(models.TransientModel):
             "ttl_hours": settings._number(params["ttl_hours"], 12),
             "max_mb_file": int(settings._number(params["max_mb_file"], 1024)),
             "max_mb_ram": int(settings._number(params["max_mb_ram"], 256)),
+            "offline": params["offline"].strip().lower() not in ("0", "false", "no", ""),
+            "offline_max_mb": int(settings._number(params["offline_max_mb"], 1024)),
+            "offline_page_status": "503" if params["offline_page_status"].strip() == "503" else "200",
+            "offline_banner": params["offline_banner"].strip().lower() not in ("0", "false", "no", ""),
         })
         return {k: v for k, v in res.items() if k in fields_list or not fields_list}
 
@@ -97,6 +117,10 @@ class PageCacheDashboard(models.TransientModel):
             ("ttl_hours", lambda: str(max(rec.ttl_hours, 0.1))),
             ("max_mb_file", lambda: str(max(rec.max_mb_file, 1))),
             ("max_mb_ram", lambda: str(max(rec.max_mb_ram, 1))),
+            ("offline", lambda: "1" if rec.offline else "0"),
+            ("offline_max_mb", lambda: str(max(rec.offline_max_mb, 1))),
+            ("offline_page_status", lambda: rec.offline_page_status or "200"),
+            ("offline_banner", lambda: "1" if rec.offline_banner else "0"),
         ):
             if name in vals:
                 params.set_param(PARAM + name, value())
@@ -131,6 +155,26 @@ class PageCacheDashboard(models.TransientModel):
                                 rows=rows, installed=installed) if rec.journal_ok else env._(
                 "INCOMPLETE - %(missing)s tables are not watched, the cache must not be trusted",
                 missing=len(missing) if has_log else len(triggers.SPECS))
+
+    def _compute_offline_info(self):
+        env = self.env
+        manifest = offline.load_manifest(env.cr.dbname)
+        try:
+            state = json.loads(env["ir.config_parameter"].sudo().get_param(PARAM + "offline_warm_state") or "{}")
+        except ValueError:
+            state = {}
+        for rec in self:
+            if not manifest:
+                rec.offline_info = env._("No package written yet")
+                continue
+            age = max(0, int((time.time() - manifest.get("created", 0)) / 60))
+            text = env._(
+                "%(pages)s pages, %(assets)s files (%(size)s), written %(age)s minutes ago",
+                pages=len(manifest.get("pages", {})), assets=len(manifest.get("assets", {})),
+                size=human_bytes(sum(a.get("size", 0) for a in manifest.get("assets", {}).values())), age=age)
+            if state.get("pending"):
+                text += env._("; preloading: %(left)s websites left", left=len(state["pending"]))
+            rec.offline_info = text
 
     # statistics ---------------------------------------------------------------------------------
 
@@ -352,6 +396,14 @@ class PageCacheDashboard(models.TransientModel):
 
     def action_maintain(self):
         self.env["website.page.cache.service"]._cron_maintain()
+        return self._reload()
+
+    def action_offline_export(self):
+        self.env["website.page.cache.service"]._offline_export(budget=45.0)
+        return self._reload()
+
+    def action_offline_warm(self):
+        self.env["website.page.cache.service"]._offline_warm_request()
         return self._reload()
 
     def action_refresh(self):

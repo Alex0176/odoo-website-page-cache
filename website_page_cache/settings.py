@@ -24,6 +24,11 @@ DEFAULTS = {
     "static_versions": "1",
     "persist": "1",
     "normalize_host": "1",
+    "offline": "0",
+    "offline_max_mb": "1024",
+    "offline_page_status": "200",
+    "offline_banner": "1",
+    "offline_warm_max": "3000",
 }
 
 _lock = threading.Lock()

@@ -1,7 +1,9 @@
 # Copyright 2026 Biricon IT Services GmbH
 # License LGPL-3.0 or later (https://www.gnu.org/licenses/lgpl).
+import json
 import logging
 import os
+import re
 import secrets
 import time
 from urllib.parse import urlparse
@@ -11,7 +13,7 @@ import requests
 from odoo import api, fields, models
 from odoo.tools import config
 
-from .. import changes, fit, settings, stats, store, triggers
+from .. import changes, fit, offline, settings, stats, store, triggers
 
 _logger = logging.getLogger(__name__)
 
@@ -222,6 +224,149 @@ class PageCacheService(models.AbstractModel):
                 return
         _logger.info("page cache: sitemap of website %s renewed (HTTP %s, %.0f s)",
                      website.id, response.status_code, time.monotonic() - started)
+
+    # offline package (maintenance mode) -----------------------------------------------------
+
+    @api.model
+    def _offline_on(self):
+        return self._params()["offline"].strip().lower() not in ("0", "false", "no", "")
+
+    @api.model
+    def _offline_websites(self):
+        """Websites with a domain: what the offline server needs to map a request to a page."""
+        result = []
+        for website in self.env["website"].sudo().search([("domain", "!=", False)]):
+            hosts = offline.hosts_of(website.domain)
+            if not hosts:
+                continue
+            result.append({
+                "id": website.id, "domain": website.domain.strip().rstrip("/"), "hosts": hosts,
+                "default": website.default_lang_id.code,
+                "codes": {lang.url_code: lang.code for lang in website.language_ids},
+            })
+        return result
+
+    @api.model
+    def _loopback(self, website, url, timeout=30):
+        """GET ``url`` of ``website`` from this very server, as an anonymous visitor."""
+        base = website["domain"] if "//" in website["domain"] else "https://" + website["domain"]
+        parsed = urlparse(base)
+        return requests.get(
+            "http://127.0.0.1:%s%s" % (config["http_port"], url),
+            headers={"Host": parsed.netloc, "X-Forwarded-Host": parsed.netloc,
+                     "X-Forwarded-Proto": parsed.scheme or "https"},
+            timeout=timeout, allow_redirects=False)
+
+    @api.model
+    def _offline_fetch(self, website, url):
+        response = self._loopback(website, url)
+        return response.status_code, response.headers.get("Content-Type", ""), response.content
+
+    @api.model
+    def _offline_export(self, budget=60.0):
+        """Write the offline package (pages, their bundles and pictures, manifest)."""
+        cr = self.env.cr
+        params = self._params()
+        st = settings.get(cr, cr.dbname)
+        if not st["ready"]:
+            return {}
+        try:
+            status = 503 if int(float(params["offline_page_status"])) == 503 else 200
+        except (TypeError, ValueError):
+            status = 200
+        result = offline.build(
+            cr.dbname, st["backend"], self._offline_websites(),
+            [path for path in config["addons_path"] if os.path.isdir(path)],
+            self._offline_fetch,
+            int(settings._number(params["offline_max_mb"], 1024) * 1048576),
+            page_status=status, budget=budget,
+            banner=params["offline_banner"].strip().lower() not in ("0", "false", "no", ""))
+        _logger.info("page cache offline package: %s", result)
+        return result
+
+    @api.model
+    def _offline_sitemap_paths(self, website, limit):
+        """Paths of the pages the sitemap of ``website`` lists (follows a sitemap index once)."""
+        def locations(url):
+            try:
+                response = self._loopback(website, url, timeout=120)
+            except requests.RequestException:
+                return []
+            if response.status_code != 200:
+                return []
+            return re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", response.text)
+
+        paths = []
+        for loc in locations("/sitemap.xml"):
+            path = urlparse(loc).path or "/"
+            if path.endswith(".xml"):
+                for inner in locations(path):
+                    paths.append(urlparse(inner).path or "/")
+            else:
+                paths.append(path)
+            if len(paths) >= limit:
+                break
+        return list(dict.fromkeys(paths))[:limit]
+
+    @api.model
+    def _offline_warm(self, budget=120.0, pause=0.15):
+        """Visit the sitemap pages so that they are in the cache before a planned maintenance. One
+        website after the other and one page at a time, so the live sites are not slowed down; a run
+        takes at most ``budget`` seconds and the next cron run goes on where it stopped."""
+        icp = self.env["ir.config_parameter"].sudo()
+        key = settings.PREFIX + "offline_warm_state"
+        try:
+            state = json.loads(icp.get_param(key) or "{}")
+        except ValueError:
+            state = {}
+        pending = state.get("pending") or []
+        if not pending:
+            return "idle"
+        websites = {w["id"]: w for w in self._offline_websites()}
+        limit = int(settings._number(self._params()["offline_warm_max"], 3000))
+        started = time.monotonic()
+        visited = 0
+        while pending and time.monotonic() - started < budget:
+            website = websites.get(pending[0])
+            paths = self._offline_sitemap_paths(website, limit) if website else []
+            offset = state.get("offset", 0)
+            while offset < len(paths) and time.monotonic() - started < budget:
+                try:
+                    self._loopback(website, paths[offset], timeout=60)
+                except requests.RequestException:
+                    pass
+                offset += 1
+                visited += 1
+                time.sleep(pause)
+            if offset >= len(paths):
+                pending.pop(0)
+                state["offset"] = 0
+            else:
+                state["offset"] = offset
+        state["pending"] = pending
+        state["visited"] = state.get("visited", 0) + visited
+        if not pending:
+            state["finished"] = fields.Datetime.to_string(fields.Datetime.now())
+        icp.set_param(key, json.dumps(state))
+        return "%s pages visited, %s websites left" % (visited, len(pending))
+
+    @api.model
+    def _offline_warm_request(self):
+        """Queue all websites with a domain for warming (the offline cron does the work)."""
+        ids = [w["id"] for w in self._offline_websites()]
+        self.env["ir.config_parameter"].sudo().set_param(
+            settings.PREFIX + "offline_warm_state", json.dumps({"pending": ids, "offset": 0, "visited": 0}))
+        return len(ids)
+
+    @api.model
+    def _cron_offline(self):
+        if not self._offline_on():
+            offline.clear(self.env.cr.dbname)
+            return
+        warm = self._offline_warm()
+        self.env.cr.commit()  # the position is kept even if the export below runs out of time
+        self._offline_export()
+        _logger.info("page cache offline: warm-up %s", warm)
 
     @api.model
     def _clear(self):

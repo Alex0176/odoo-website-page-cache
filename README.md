@@ -189,6 +189,43 @@ Static files are served before a database is chosen, so the module is switched o
 variable `PAGE_CACHE_STATIC=0` of the Odoo process, not with a setting. The wrapper is installed once per process when
 the module is loaded: **restart Odoo after updating the module**.
 
+## Maintenance mode: serve the cached pages while Odoo is stopped (since 19.0.1.7.0)
+
+During an update Odoo is down for a minute or two. With the **offline package** switched on
+(dashboard, off by default), visitors keep seeing the public pages in that time instead of an error:
+
+* Every 10 minutes a cron writes a package below `<data_dir>/page_cache_offline/<db>/`: the cached
+  pages (one per website and path, the version an anonymous visitor on the canonical host gets), a
+  `manifest.json` (host names -> website, path -> page, URL -> file) and the answers of all
+  `/web/assets/...`, `/web/image/...` and `/web/content/...` URLs these pages refer to (limit
+  `offline_max_mb`, default 1024). Files with a version in their URL are fetched once, the others
+  again after a day. The manifest is written last and atomically.
+* `tools/offline_server.py` serves the package. It uses the Python standard library only: no Odoo
+  import, no database access, read-only. Cached pages are answered with status 200 (or 503 with the
+  page as content, a switch), files below `/<module>/static/` come straight from the addons paths,
+  and **everything else gets a 503 maintenance page** with `Retry-After`: POST requests, sign-in,
+  portal, cart, checkout, the backend, pages that are not in the cache, requests with a query string
+  and unknown host names.
+* A thin notice bar at the top of the pages (German for German pages, English otherwise) tells
+  visitors that sign-in, cart and forms are back in a few minutes. It can be switched off.
+* **Preload all websites** on the dashboard queues the sitemap pages of every website with a
+  domain. The cron visits them one website after the other and one page at a time (at most two
+  minutes per run), so a planned maintenance starts with a full cache without slowing the live sites.
+
+```
+offline_server.py --package /var/lib/odoo/page_cache_offline/<db> --port 8069 --port 8072 \
+    [--fallback-html maintenance.html] [--max-age-hours 24] [--page-status 200|503] [--check]
+```
+
+It exits with code 3 when the package is missing, unreadable or older than `--max-age-hours`, so a
+systemd unit can fall back to a plain maintenance page. A typical setup is a second unit that is
+started when the Odoo unit stops (`ExecStopPost`) and stopped before Odoo starts (`ExecStartPre`).
+
+Worth knowing: only what is in the cache is served, pages can be up to ten minutes old, visitors
+who were signed in see the public version, forms on the pages do not work while Odoo is down, and
+anything Odoo itself would have refused (for example by a blocklist module) is not checked by the
+offline server, which only ever reads files of the package and of `static/` folders.
+
 ## Install
 
 ```
@@ -200,7 +237,8 @@ triggers and a maintenance cron (every 10 minutes). **Uninstalling** removes tri
 and all cached pages.
 
 Parameters (`ir.config_parameter`, normally edited on the dashboard): `website_page_cache.enabled`,
-`.backend` (`auto`/`file`/`ram`), `.ttl_hours`, `.max_mb_file`, `.max_mb_ram`, `.minify`, `.compress`, `.persist`, `.normalize_host`.
+`.backend` (`auto`/`file`/`ram`), `.ttl_hours`, `.max_mb_file`, `.max_mb_ram`, `.minify`, `.compress`, `.persist`, `.normalize_host`,
+`.offline`, `.offline_max_mb`, `.offline_page_status` (`200`/`503`), `.offline_banner`, `.offline_warm_max`.
 Switching the cache off (`enabled = 0`) takes effect in all workers within 30 seconds.
 
 ## Limits worth knowing

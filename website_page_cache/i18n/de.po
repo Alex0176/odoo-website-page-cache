@@ -743,3 +743,91 @@ msgstr ""
 "%(inspected)s Seiten im Cache haben noch keine Originalgröße und "
 "werden gemessen, sobald sie neu gespeichert werden. Assets: nur "
 "gzip-Kopien, die nach dem Update entstanden sind, werden gezählt."
+
+#. module: website_page_cache
+#: model:ir.model.fields,field_description:website_page_cache.field_website_page_cache_dashboard__offline
+msgid "Offline package for maintenance"
+msgstr "Offline-Paket für Wartungen"
+
+#. module: website_page_cache
+#: model:ir.model.fields,help:website_page_cache.field_website_page_cache_dashboard__offline
+msgid "Keep a copy of the cached pages with their style sheets, scripts and pictures that a small stand-alone server (tools/offline_server.py) can serve while Odoo is stopped."
+msgstr "Hält eine Kopie der gecachten Seiten samt Stylesheets, Skripten und Bildern bereit, die ein kleiner eigenständiger Server (tools/offline_server.py) ausliefern kann, während Odoo gestoppt ist."
+
+#. module: website_page_cache
+#: model:ir.model.fields,field_description:website_page_cache.field_website_page_cache_dashboard__offline_max_mb
+msgid "Offline assets limit (MB)"
+msgstr "Grenze für Offline-Dateien (MB)"
+
+#. module: website_page_cache
+#: model:ir.model.fields,field_description:website_page_cache.field_website_page_cache_dashboard__offline_page_status
+msgid "Status of offline pages"
+msgstr "Status der Offline-Seiten"
+
+#. module: website_page_cache
+#: model:ir.model.fields,help:website_page_cache.field_website_page_cache_dashboard__offline_page_status
+msgid "What the offline server answers for a cached page. Everything else always gets 503."
+msgstr "Womit der Offline-Server eine gecachte Seite beantwortet. Alles andere bekommt immer 503."
+
+#. module: website_page_cache
+#: model:ir.model.fields.selection,name:website_page_cache.selection__website_page_cache_dashboard__offline_page_status__200
+msgid "200 (normal page)"
+msgstr "200 (normale Seite)"
+
+#. module: website_page_cache
+#: model:ir.model.fields.selection,name:website_page_cache.selection__website_page_cache_dashboard__offline_page_status__503
+msgid "503 with the page as content"
+msgstr "503 mit der Seite als Inhalt"
+
+#. module: website_page_cache
+#: model:ir.model.fields,field_description:website_page_cache.field_website_page_cache_dashboard__offline_banner
+msgid "Maintenance notice on offline pages"
+msgstr "Wartungshinweis auf Offline-Seiten"
+
+#. module: website_page_cache
+#: model:ir.model.fields,help:website_page_cache.field_website_page_cache_dashboard__offline_banner
+msgid "Show a thin bar at the top of offline pages saying that sign-in, cart and forms are back soon."
+msgstr "Zeigt oben auf Offline-Seiten einen schmalen Balken mit dem Hinweis, dass Anmeldung, Warenkorb und Formulare bald wieder verfügbar sind."
+
+#. module: website_page_cache
+#: model:ir.model.fields,field_description:website_page_cache.field_website_page_cache_dashboard__offline_info
+msgid "Offline package"
+msgstr "Offline-Paket"
+
+#. module: website_page_cache
+#: model_terms:ir.ui.view,arch_db:website_page_cache.website_page_cache_dashboard_form
+msgid "Write offline package now"
+msgstr "Offline-Paket jetzt schreiben"
+
+#. module: website_page_cache
+#: model_terms:ir.ui.view,arch_db:website_page_cache.website_page_cache_dashboard_form
+msgid "Preload all websites"
+msgstr "Alle Websites vorladen"
+
+#. module: website_page_cache
+#: model_terms:ir.ui.view,arch_db:website_page_cache.website_page_cache_dashboard_form
+msgid "All pages of the sitemaps are visited one after the other in the background, so that they are in the cache before a planned maintenance. Continue?"
+msgstr "Alle Seiten der Sitemaps werden im Hintergrund nacheinander aufgerufen, damit sie vor einer geplanten Wartung im Cache liegen. Fortfahren?"
+
+#. module: website_page_cache
+#: model_terms:ir.ui.view,arch_db:website_page_cache.website_page_cache_dashboard_form
+msgid "Maintenance mode (offline package)"
+msgstr "Wartungsmodus (Offline-Paket)"
+
+#. module: website_page_cache
+#. odoo-python
+#: code:addons/website_page_cache/models/dashboard.py:0
+msgid "No package written yet"
+msgstr "Noch kein Paket geschrieben"
+
+#. module: website_page_cache
+#. odoo-python
+#: code:addons/website_page_cache/models/dashboard.py:0
+msgid "%(pages)s pages, %(assets)s files (%(size)s), written %(age)s minutes ago"
+msgstr "%(pages)s Seiten, %(assets)s Dateien (%(size)s), geschrieben vor %(age)s Minuten"
+
+#. module: website_page_cache
+#. odoo-python
+#: code:addons/website_page_cache/models/dashboard.py:0
+msgid "; preloading: %(left)s websites left"
+msgstr "; Vorladen: noch %(left)s Websites"

@@ -11,6 +11,9 @@
                     <button name="action_clear" type="object" string="Clear cache" class="btn-secondary"
                             confirm="Every cached page is rendered again on its next visit. Continue?"/>
                     <button name="action_check_triggers" type="object" string="Check change tracking"/>
+                    <button name="action_offline_export" type="object" string="Write offline package now" invisible="not offline"/>
+                    <button name="action_offline_warm" type="object" string="Preload all websites" invisible="not offline"
+                            confirm="All pages of the sitemaps are visited one after the other in the background, so that they are in the cache before a planned maintenance. Continue?"/>
                 </header>
                 <sheet>
                     <div class="alert alert-danger" role="alert" invisible="journal_ok">
@@ -30,6 +33,17 @@
                     </group>
                     <group>
                         <field name="exclude" placeholder="/contactus&#10;/event/*"/>
+                    </group>
+                    <group string="Maintenance mode (offline package)">
+                        <group>
+                            <field name="offline"/>
+                            <field name="offline_banner" invisible="not offline"/>
+                        </group>
+                        <group>
+                            <field name="offline_page_status" invisible="not offline"/>
+                            <field name="offline_max_mb" invisible="not offline"/>
+                            <field name="offline_info" invisible="not offline"/>
+                        </group>
                     </group>
                     <group string="Status">
                         <group>
