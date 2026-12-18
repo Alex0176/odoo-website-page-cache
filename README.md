@@ -189,7 +189,7 @@ Static files are served before a database is chosen, so the module is switched o
 variable `PAGE_CACHE_STATIC=0` of the Odoo process, not with a setting. The wrapper is installed once per process when
 the module is loaded: **restart Odoo after updating the module**.
 
-## Maintenance mode: serve the cached pages while Odoo is stopped (since 19.0.1.7.0)
+## Maintenance mode: serve the cached pages while Odoo is stopped (since 19.0.1.7.0, pages read from the store since 19.0.1.7.1)
 
 During an update Odoo is down for a minute or two. With the **offline package** switched on
 (dashboard, off by default), visitors keep seeing the public pages in that time instead of an error:
