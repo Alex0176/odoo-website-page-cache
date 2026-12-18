@@ -102,10 +102,20 @@ class Package:
         except OSError:
             return None
 
+    def split_language(self, website_id, path):
+        """``(lang code, path without the language prefix)`` of a request path."""
+        site = self.websites.get(str(website_id), {})
+        first = path.split("/", 2)[1] if path.startswith("/") and len(path) > 1 else ""
+        code = site.get("codes", {}).get(first)
+        if code:
+            return code, path[len(first) + 1:] or "/"
+        return site.get("default", ""), path
+
     def page(self, website_id, path):
-        """``(content type, body)`` of a cached page or None."""
-        for candidate in (path, path.rstrip("/") or "/", path + "/"):
-            name = self.pages.get("%s|%s" % (website_id, candidate))
+        """``(content type, body, lang code)`` of a cached page or None."""
+        lang, plain = self.split_language(website_id, path)
+        for candidate in (plain, plain.rstrip("/") or "/", plain + "/"):
+            name = self.pages.get("%s|%s|%s" % (website_id, lang, candidate))
             if name:
                 break
         else:
@@ -125,12 +135,7 @@ class Package:
                 ctype = value
         if self.csrf:
             body = body.replace(self.csrf, b"offline")
-        return ctype, body
-
-    def language(self, website_id, path):
-        site = self.websites.get(str(website_id), {})
-        first = path.split("/", 2)[1] if path.count("/") else ""
-        return site.get("codes", {}).get(first, site.get("default", ""))
+        return ctype, body, lang
 
     def asset(self, target):
         """``(content type, bytes)`` of a bundle or picture: by full URL, then without the query."""
@@ -202,9 +207,9 @@ def answer(package, method, host, target, fallback_html):
     found = package.page(website_id, path)
     if not found:
         return maintenance()
-    ctype, body = found
+    ctype, body, lang = found
     if ctype.startswith("text/html"):
-        body = package.with_banner(body, package.language(website_id, path))
+        body = package.with_banner(body, lang)
     headers = [("Content-Type", ctype), ("Cache-Control", "no-store"), ("X-Page-Cache", "OFFLINE")]
     if package.page_status == 503:
         headers.append(("Retry-After", "120"))

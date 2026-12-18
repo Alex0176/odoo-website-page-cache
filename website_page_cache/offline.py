@@ -5,7 +5,7 @@ stopped (maintenance, update). No database access is needed to read it.
 
 Layout below ``<data_dir>/page_cache_offline/<db>/``::
 
-    manifest.json   hosts -> website, "<website id>|<path>" -> page file, URL -> asset file
+    manifest.json   hosts -> website, "<website id>|<lang>|<path>" -> page file, URL -> asset file
     pages/<sha1>    copies of cache entries (same format as the store: JSON line + zlib body)
     assets/<sha1>   answers of /web/assets/..., /web/image/..., /web/content/... found in the pages
 
@@ -81,23 +81,25 @@ def page_rank(key):
     return (0 if host == "canonical" else 1 if host == "other:1" else 2, 1 if consent else 0)
 
 
-def pick_pages(metas, default_lang):
-    """``metas``: iterable of ``(key, created, source path)``. Returns ``{"<wid>|<path>": source}``
-    with one entry per website and path. A path is only taken in the language its URL says:
-    ``/en/shop`` in English, ``/shop`` in the default language of the website."""
+def pick_pages(metas, languages):
+    """``metas``: iterable of ``(key, created, source path)``; ``languages``: ``{website id:
+    {"default": lang code, "codes": {url code: lang code}}}``. Returns ``{"<wid>|<lang>|<path>":
+    source}`` with one entry per website, language and path. The path is the one without the
+    language prefix (Odoo removes the prefix before the page is rendered; a key that still has it is
+    normalised here)."""
     best = {}
     for key, created, source in metas:
         if not isinstance(key, list) or len(key) < 4:
             continue
         website_id, lang, path = key[0], key[2], key[3]
-        if not isinstance(path, str) or not path.startswith("/"):
+        if not isinstance(path, str) or not path.startswith("/") or not isinstance(lang, str):
             continue
-        wanted = default_lang.get(website_id, {})
-        first = path.split("/", 2)[1] if path != "/" else ""
-        expected = wanted.get("codes", {}).get(first, wanted.get("default"))
-        if expected and lang != expected:
-            continue
-        slot = "%s|%s" % (website_id, path)
+        codes = languages.get(website_id, {}).get("codes", {})
+        for url_code, code in codes.items():
+            if code == lang and (path == "/" + url_code or path.startswith("/" + url_code + "/")):
+                path = path[len(url_code) + 1:] or "/"
+                break
+        slot = "%s|%s|%s" % (website_id, lang, path)
         rank = (page_rank(key), -created)
         if slot not in best or rank < best[slot][0]:
             best[slot] = (rank, source)

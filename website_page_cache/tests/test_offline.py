@@ -71,14 +71,16 @@ class TestOffline(BaseCase):
             ([1, "other:0", "de_DE", "/shop", 0, 0, False], 5, "foreign"),
             ([1, "canonical", "de_DE", "/shop", 0, 0, True], 9, "consent"),
             ([1, "canonical", "de_DE", "/shop", 0, 0, False], 1, "plain"),
-            ([1, "canonical", "en_GB", "/shop", 0, 0, False], 9, "wrong language for the path"),
-            ([1, "canonical", "en_GB", "/en/shop", 0, 0, False], 2, "english"),
+            ([1, "canonical", "en_GB", "/shop", 0, 0, False], 9, "english"),
+            ([1, "canonical", "en_GB", "/en/blog", 0, 0, False], 2, "prefix in the key"),
+            ([1, "canonical", "en_GB", "/en", 0, 0, False], 2, "english home"),
         ], {1: {"default": "de_DE", "codes": {"de": "de_DE", "en": "en_GB"}}})
-        self.assertEqual(picked, {"1|/shop": "plain", "1|/en/shop": "english"})
+        self.assertEqual(picked, {"1|de_DE|/shop": "plain", "1|en_GB|/shop": "english",
+                                  "1|en_GB|/blog": "prefix in the key", "1|en_GB|/": "english home"})
 
     def test_build_and_serve(self):
         self._page("/")
-        self._page("/en/shop", lang="en_GB", body=HOME.replace(b"Startseite", b"Shop"))
+        self._page("/shop", lang="en_GB", body=HOME.replace(b"Startseite", b"Shop"))
         result = self._build()
         self.assertEqual((result["pages"], result["assets"], result["failed"]), (2, 2, 0))
         again = self._build()
@@ -95,6 +97,7 @@ class TestOffline(BaseCase):
         self.assertLess(body.index(b'<body class="x">'), body.index(b"Wartungsarbeiten"))
         self.assertIn(b"Maintenance in progress", server.answer(package, "GET", "example.org", "/en/shop", fallback)[2])
         self.assertEqual(server.answer(package, "HEAD", "example.org", "/en/shop/", fallback)[0], 200)
+        self.assertEqual(server.answer(package, "GET", "example.org", "/shop", fallback)[0], 503)   # not cached in German
 
         css = server.answer(package, "GET", "www.example.org", "/web/assets/1/abc/web.assets_frontend.min.css", fallback)
         self.assertEqual((css[0], dict(css[1])["Content-Type"]), (200, "text/css"))
@@ -150,3 +153,4 @@ class TestOffline(BaseCase):
         self._page("/")
         self.assertEqual(self._build()["pages"], 1)                            # dropped pages leave the package
         self.assertIsNone(self._package().page(1, "/neu"))
+        self.assertIsNone(self._package().page(1, "/en/"))                     # no English home page cached
