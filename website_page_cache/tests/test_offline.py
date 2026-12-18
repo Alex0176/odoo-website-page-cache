@@ -116,6 +116,22 @@ class TestOffline(BaseCase):
             self.assertEqual((status, body), (503, fallback), (method, host, target))
             self.assertEqual(dict(headers)["Retry-After"], "120")
 
+    def test_health_check_and_maximum_age(self):
+        self._page("/")
+        self._build(ttl=3600)
+        package = self._package()
+        for host, target, method in (("www.example.org", "/web/health", "GET"), ("10.0.0.1:8069", "/web/health", "GET"),
+                                     ("", "/web/health?x=1", "HEAD")):
+            status, headers, body = server.answer(package, method, host, target, b"M")
+            self.assertEqual((status, body), (200, b'{"status": "pass"}'), (host, target))
+        self.assertEqual(server.answer(None, "GET", "", "/web/health", b"M")[0], 200)       # even without a package
+        self.assertEqual(server.answer(package, "POST", "www.example.org", "/web/health", b"M")[0], 503)
+        self.assertEqual(server.answer(package, "GET", "www.example.org", "/web/healthx", b"M")[0], 503)
+        # an entry past the maximum age of the cache is not served
+        self.assertIsNotNone(self._package().page(1, "/"))
+        with self.assertRaises(server.PackageError):
+            server.Package(offline.root("db"), max_age_hours=0, now=time.time() + 7200)
+
     def test_static_files_stay_inside_static(self):
         self._page("/")
         self._build()

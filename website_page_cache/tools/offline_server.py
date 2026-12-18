@@ -11,7 +11,9 @@ module keeps them anyway (nothing is copied for the maintenance):
 * style sheets, scripts and pictures the pages refer to come from the package, files below
   ``/<module>/static/`` from the addons paths listed in the manifest,
 * everything else (POST, sign-in, portal, cart, unknown pages) gets the maintenance page with
-  status 503 and ``Retry-After``.
+  status 503 and ``Retry-After``,
+* ``GET /web/health`` (Odoo's health check) is always answered with 200, so that a reverse proxy
+  keeps the backend in rotation and visitors do not get the error page of the proxy.
 
 Usage::
 
@@ -37,6 +39,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import unquote, urlsplit
 
 MANIFEST = "manifest.json"
+HEALTH_PATH = "/web/health"   # Odoo's own health check address
 BLOCKED = re.compile(
     r"^/(?:[a-z]{2,3}(?:_[A-Za-z@]+)?/)?(?:web/login|web/signup|web/reset_password|web/session|web/dataset|"
     r"web/action|web/webclient|my(?:/|$)|odoo(?:/|$)|shop/cart|shop/checkout|shop/payment|shop/confirm|"
@@ -77,6 +80,8 @@ class Package:
         self.hosts = {str(k).lower(): int(v) for k, v in manifest["hosts"].items()}
         self.assets = manifest.get("assets", {})
         self.websites = manifest.get("websites", {})
+        self.ttl = float(manifest.get("ttl") or 0)
+        self.now = now or time.time()
         self.pages = {}
         for folder in manifest.get("page_roots", []):
             self.pages = self._index(folder)
@@ -114,6 +119,8 @@ class Package:
                 site = self.websites.get(str(website_id))
                 if site is None or not isinstance(page, str) or not page.startswith("/"):
                     continue
+                if self.ttl and self.now - float(meta.get("created") or 0) > self.ttl:
+                    continue   # past its maximum age: Odoo would not serve it either
                 for url_code, code in site.get("codes", {}).items():
                     if code == lang and (page == "/" + url_code or page.startswith("/" + url_code + "/")):
                         page = page[len(url_code) + 1:] or "/"
@@ -228,10 +235,14 @@ def answer(package, method, host, target, fallback_html):
         return 503, [("Content-Type", "text/html; charset=utf-8"), ("Retry-After", "120"),
                      ("X-Robots-Tag", "noindex"), ("Cache-Control", "no-store")], fallback_html
 
-    if method not in ("GET", "HEAD") or package is None:
-        return maintenance()
     parts = urlsplit(target)
     path = parts.path or "/"
+    if method in ("GET", "HEAD") and path == HEALTH_PATH:
+        # the health check of a reverse proxy: a failing check would take the backend out and
+        # visitors would get the error page of the proxy instead of the pages served here
+        return 200, [("Content-Type", "application/json"), ("Cache-Control", "no-store")], b'{"status": "pass"}'
+    if method not in ("GET", "HEAD") or package is None:
+        return maintenance()
     if "\x00" in path or "//" in path or "/../" in path + "/" or BLOCKED.match(path):
         return maintenance()
     website_id = package.website(host)

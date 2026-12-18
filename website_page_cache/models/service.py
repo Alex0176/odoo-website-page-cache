@@ -279,7 +279,7 @@ class PageCacheService(models.AbstractModel):
             [path for path in config["addons_path"] if os.path.isdir(path)],
             self._offline_fetch,
             int(settings._number(params["offline_max_mb"], 1024) * 1048576),
-            page_status=status, budget=budget,
+            page_status=status, budget=budget, ttl=st["ttl"],
             banner=params["offline_banner"].strip().lower() not in ("0", "false", "no", ""))
         _logger.info("page cache offline package: %s", result)
         return result
@@ -365,6 +365,9 @@ class PageCacheService(models.AbstractModel):
             return
         warm = self._offline_warm()
         self.env.cr.commit()  # the position is kept even if the export below runs out of time
+        # entries of pages that changed (unpublished, edited) are removed first: the offline server
+        # cannot check the change journal, it serves what is in the store
+        self._sweep()
         self._offline_export()
         _logger.info("page cache offline: warm-up %s", warm)
 

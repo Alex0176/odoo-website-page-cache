@@ -222,6 +222,12 @@ offline_server.py --package /var/lib/odoo/page_cache_offline/<db> --port 8069 --
     [--fallback-html maintenance.html] [--max-age-hours 24] [--page-status 200|503] [--check]
 ```
 
+`GET /web/health` (Odoo's health check) is always answered with 200: a reverse proxy that checks it
+keeps the backend in rotation, otherwise visitors would get the error page of the proxy after a few
+seconds. Entries past the maximum age of the cache are not served, and the cron removes entries of
+changed pages before it writes the manifest; a page changed in the last ten minutes before the stop
+can still be served in its old version.
+
 It exits with code 3 when the package is missing, unreadable or older than `--max-age-hours`, so a
 systemd unit can fall back to a plain maintenance page. A typical setup is a second unit that is
 started when the Odoo unit stops (`ExecStopPost`) and stopped before Odoo starts (`ExecStartPre`).
